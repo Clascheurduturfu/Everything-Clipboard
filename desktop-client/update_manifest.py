@@ -5,6 +5,7 @@ branch, so commit it together with the package it describes.
 
 Usage:  python update_manifest.py windows build-output/windows/ClipSync.zip
         python3 update_manifest.py macos build-output/macos/ClipSync.dmg
+        python3 update_manifest.py linux build-output/linux/ClipSync-linux.tar.gz
 """
 
 import hashlib

@@ -18,8 +18,8 @@ const apps = [
 const highlights = [
   {
     Icon: Monitor,
-    title: "Four platforms",
-    body: "Windows, macOS, Android and iOS. Copy on one device and it shows up on the others a moment later. iOS is sideload-only: there is no App Store or TestFlight build, so you install the IPA with a tool such as AltStore or Sideloadly.",
+    title: "Five platforms",
+    body: "Windows, macOS, Linux, Android and iOS. Copy on one device and it shows up on the others a moment later. iOS is sideload-only: there is no App Store or TestFlight build, so you install the IPA with a tool such as AltStore or Sideloadly.",
   },
   {
     Icon: Lock,
@@ -118,7 +118,7 @@ export default function Home() {
               Get Everything Clipboard for $3
             </h2>
             <p className="mx-auto mt-3 max-w-xl text-base text-slate-600 dark:text-slate-400">
-              One payment, no subscription. It covers the Windows, macOS, Android and iOS apps and every future update.
+              One payment, no subscription. It covers the Windows, macOS, Linux, Android and iOS apps and every future update.
             </p>
             <div className="mt-7 flex justify-center">
               <PurchaseButton buyLabel="Buy for $3" downloadLabel="Download" />

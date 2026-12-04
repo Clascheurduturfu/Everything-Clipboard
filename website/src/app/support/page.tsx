@@ -16,7 +16,7 @@ const faqs = [
   },
   {
     q: "Is $3 a one-time fee or a subscription?",
-    a: "It is a single payment of $3. It covers the Windows, macOS, Android and iOS apps and all future updates. There are no recurring charges.",
+    a: "It is a single payment of $3. It covers the Windows, macOS, Linux, Android and iOS apps and all future updates. There are no recurring charges.",
   },
   {
     q: "Are my clipboard contents private?",

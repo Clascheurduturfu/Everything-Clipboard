@@ -1,6 +1,6 @@
 import { pageMetadata } from "@/lib/seo";
 import Link from "next/link";
-import { Apple, Check, CheckCircle2, Download, Laptop, Lock, Monitor, ShieldCheck, Smartphone } from "lucide-react";
+import { Apple, Check, CheckCircle2, Download, Laptop, Lock, Monitor, ShieldCheck, Smartphone, Terminal } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
@@ -22,7 +22,7 @@ export const metadata = pageMetadata({
 });
 
 type DownloadItem = {
-  os: "windows" | "windows-msix" | "macos" | "android" | "ios";
+  os: "windows" | "windows-msix" | "macos" | "linux" | "linux-deb" | "android" | "ios";
   label: string;
   detail: string;
   badge: string;
@@ -33,6 +33,8 @@ const downloads: DownloadItem[] = [
   { os: "windows-msix", label: "Windows", detail: "Windows 10 / 11 (64-bit, .msix installer)", badge: "MSIX", Icon: Monitor },
   { os: "windows", label: "Windows (portable)", detail: "Windows 10 / 11 (64-bit, .zip, no install)", badge: "Portable zip", Icon: Monitor },
   { os: "macos", label: "macOS", detail: "macOS 12 or later (Apple Silicon and Intel, .dmg)", badge: "DMG", Icon: Laptop },
+  { os: "linux-deb", label: "Linux (Debian / Ubuntu)", detail: "Debian, Ubuntu, Zorin OS and derivatives (64-bit, .deb)", badge: "DEB", Icon: Terminal },
+  { os: "linux", label: "Linux (portable)", detail: "Any 64-bit Linux distro (X11 and Wayland, .tar.gz)", badge: "Tarball", Icon: Terminal },
   { os: "android", label: "Android", detail: "Android 8.0 or later (.apk)", badge: "APK", Icon: Smartphone },
   { os: "ios", label: "iOS", detail: "iOS 15.0 or later (.ipa)", badge: "Sideload IPA", Icon: Apple },
 ];
@@ -171,7 +173,7 @@ export default async function AccountPage({
                   </p>
                   <ul className="mt-5 grid gap-2.5 text-sm text-slate-700 sm:grid-cols-2 dark:text-slate-300">
                     {[
-                      "Windows, macOS, Android and iOS apps",
+                      "Windows, macOS, Linux, Android and iOS apps",
                       "Text and image sync across your devices",
                       "AES-256-GCM encryption with your own key",
                       "All future updates",

@@ -18,6 +18,7 @@ import re
 import secrets
 import plistlib
 import shutil
+import signal
 import socket
 import ssl
 import subprocess
@@ -35,7 +36,7 @@ import urllib.request
 _PREFERENCES_PROCESS = "--preferences" in sys.argv or "--check-updates" in sys.argv
 
 if not _PREFERENCES_PROCESS:
-    import pystray
+    import tray as pystray
     import websockets
     from PIL import Image, ImageDraw
 
@@ -67,6 +68,7 @@ logger = logging.getLogger("clipsync")
 
 APP_VERSION = "2.0-rc.7"
 _IS_MACOS = platform.system() == "Darwin"
+_IS_LINUX = platform.system() == "Linux"
 
 
 def _is_store_package() -> bool:
@@ -207,14 +209,26 @@ def find_executable(name: str) -> str | None:
         return path
 
     if platform.system() == "Darwin":
-        for candidate in (
+        candidates = (
             f"/opt/homebrew/bin/{name}",
             f"/usr/local/bin/{name}",
             f"/usr/bin/{name}",
             f"/bin/{name}",
-        ):
-            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-                return candidate
+        )
+    elif platform.system() == "Linux":
+        candidates = (
+            os.path.expanduser(f"~/.local/bin/{name}"),
+            f"/usr/local/bin/{name}",
+            f"/snap/bin/{name}",
+            f"/usr/bin/{name}",
+            f"/bin/{name}",
+        )
+    else:
+        candidates = ()
+
+    for candidate in candidates:
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
     return None
 
 
@@ -487,6 +501,27 @@ def _preferences_values(device: str, server_url: str, secret: str, startup: bool
     return values
 
 
+def _apply_window_icon(root) -> None:
+    if platform.system() == "Windows":
+        ico = asset_path("clipsync.ico")
+        if ico and os.path.exists(ico):
+            try:
+                root.iconbitmap(ico)
+            except Exception:
+                pass
+    elif _IS_LINUX:
+        png = asset_path("clipsync.png")
+        if png and os.path.exists(png):
+            try:
+                import tkinter as tk
+
+                photo = tk.PhotoImage(file=png)
+                root.iconphoto(True, photo)
+                root._clipsync_icon = photo
+            except Exception:
+                pass
+
+
 def show_preferences_dialog(status_color: str = "gray", status_text: str = "") -> bool:
     """Styled preferences window. It runs in its own short-lived process, so
     its UI toolkit costs nothing once the window is closed."""
@@ -502,13 +537,7 @@ def show_preferences_dialog(status_color: str = "gray", status_text: str = "") -
 
     ctk.set_appearance_mode("dark")
     root = ctk.CTk(fg_color=p["bg"])
-    if platform.system() == "Windows":
-        ico = asset_path("clipsync.ico")
-        if ico and os.path.exists(ico):
-            try:
-                root.iconbitmap(ico)
-            except Exception:
-                pass
+    _apply_window_icon(root)
     if _IS_MACOS:
         def _bring_to_front():
             set_macos_dock_visible(True, activate=True)
@@ -897,17 +926,15 @@ def show_preferences_dialog(status_color: str = "gray", status_text: str = "") -
 
 
 def _show_basic_preferences_dialog() -> bool:
-    import tkinter as tk
+    try:
+        import tkinter as tk
+    except ImportError:
+        logger.error("tkinter is unavailable; install python3-tk or run the packaged ClipSync app")
+        return False
 
     config = load_config()
     root = tk.Tk()
-    if platform.system() == "Windows":
-        ico = asset_path("clipsync.ico")
-        if ico and os.path.exists(ico):
-            try:
-                root.iconbitmap(ico)
-            except Exception:
-                pass
+    _apply_window_icon(root)
     # The preferences window is its own process, so it owns the Dock icon only
     # while it is open and the icon disappears again when it closes.
     if _IS_MACOS:
@@ -1070,9 +1097,27 @@ class ClipSyncApp:
         self.icon.title = "ClipSync - Disconnected"
         if platform.system() == "Windows":
             self._setup_windows_shutdown_handler()
+        elif _IS_LINUX or _IS_MACOS:
+            self._setup_posix_signal_handlers()
         # pystray has created NSApp by now; settle the Dock icon before run().
         self._apply_dock_policy()
         self._refresh_tray()
+
+    def _setup_posix_signal_handlers(self):
+        if threading.current_thread() is not threading.main_thread():
+            return
+
+        def handle_signal(signum, _frame):
+            logger.info("Signal %s received. Stopping ClipSync...", signum)
+            self.is_running = False
+            self.stop_event.set()
+            threading.Thread(target=self._quit, daemon=True).start()
+
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                signal.signal(sig, handle_signal)
+            except Exception:
+                pass
 
     def _setup_windows_shutdown_handler(self):
         try:
@@ -1580,6 +1625,7 @@ class ClipSyncApp:
                     ping_interval=20,
                     ping_timeout=10,
                     close_timeout=5,
+                    happy_eyeballs_delay=0.25,
                     # websockets refuses incoming messages over 1 MiB by default.
                     max_size=WS_MAX_MESSAGE_BYTES,
                 ) as ws:
@@ -1929,6 +1975,8 @@ class ClipSyncApp:
             self._set_windows_startup(enabled)
         elif system == "Darwin":
             self._set_macos_startup(enabled)
+        elif system == "Linux":
+            self._set_linux_startup(enabled)
         else:
             logger.info("Start on login is not implemented for %s", system)
 
@@ -1969,6 +2017,64 @@ class ClipSyncApp:
         else:
             try:
                 os.remove(MAC_LAUNCH_AGENT)
+            except FileNotFoundError:
+                pass
+
+    def _linux_autostart_path(self) -> str:
+        config_home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+        return os.path.join(config_home, "autostart", "clipsync.desktop")
+
+    @staticmethod
+    def _format_desktop_exec(args: list[str]) -> str:
+        formatted = []
+        for arg in args:
+            escaped = (
+                arg.replace("\\", "\\\\")
+                .replace('"', '\\"')
+                .replace("$", "\\$")
+                .replace("`", "\\`")
+                .replace("%", "%%")
+            )
+            if any(ch in arg for ch in (' ', '\t', '\n', '"', "'", "\\", ">", "<", "~", "|", "&", ";", "$", "*", "?", "#", "(", ")")):
+                formatted.append(f'"{escaped}"')
+            else:
+                formatted.append(escaped)
+        return " ".join(formatted)
+
+    def _linux_desktop_icon(self) -> str:
+        for candidate in (
+            "/usr/share/icons/hicolor/256x256/apps/clipsync.png",
+            os.path.expanduser("~/.local/share/icons/hicolor/256x256/apps/clipsync.png"),
+        ):
+            if os.path.exists(candidate):
+                return "clipsync"
+        return asset_path("clipsync.png") or "clipsync"
+
+    def _set_linux_startup(self, enabled: bool):
+        desktop_file = self._linux_autostart_path()
+        if enabled:
+            os.makedirs(os.path.dirname(desktop_file), exist_ok=True)
+            appimage = os.environ.get("APPIMAGE")
+            args = [appimage] if appimage and getattr(sys, "frozen", False) else self._launch_arguments()
+            exec_line = self._format_desktop_exec(args)
+            icon_value = self._linux_desktop_icon()
+            content = (
+                "[Desktop Entry]\n"
+                "Type=Application\n"
+                "Name=ClipSync\n"
+                "Comment=Encrypted clipboard sync\n"
+                f"Exec={exec_line}\n"
+                f"Icon={icon_value}\n"
+                "Terminal=false\n"
+                "Categories=Utility;\n"
+                "StartupNotify=false\n"
+                "X-GNOME-Autostart-enabled=true\n"
+            )
+            with open(desktop_file, "w", encoding="utf-8") as f:
+                f.write(content)
+        else:
+            try:
+                os.remove(desktop_file)
             except FileNotFoundError:
                 pass
 

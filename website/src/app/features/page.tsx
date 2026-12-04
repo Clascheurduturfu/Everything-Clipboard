@@ -1,5 +1,5 @@
 import { pageMetadata } from "@/lib/seo";
-import { Lock, Monitor, Network, Image as ImageIcon, Smartphone, Apple } from "lucide-react";
+import { Lock, Monitor, Network, Image as ImageIcon, Smartphone, Apple, Terminal } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
 import { PurchaseButton } from "@/components/PurchaseButton";
@@ -7,7 +7,7 @@ import { PurchaseButton } from "@/components/PurchaseButton";
 export const metadata = pageMetadata({
   title: "Features",
   description:
-    "Text and image clipboard sync for Windows, macOS, Android and iOS, encrypted with AES-256-GCM using a key you choose. Use the hosted relay, your own server or your local network.",
+    "Text and image clipboard sync for Windows, macOS, Linux, Android and iOS, encrypted with AES-256-GCM using a key you choose. Use the hosted relay, your own server or your local network.",
   path: "/features",
 });
 
@@ -29,6 +29,7 @@ const hosting = [
 const platforms = [
   { Icon: Monitor, label: "Windows 10 / 11 (64-bit)" },
   { Icon: Apple, label: "macOS 12 or later (Apple Silicon and Intel)" },
+  { Icon: Terminal, label: "Linux (64-bit, X11 and Wayland)" },
   { Icon: Smartphone, label: "Android 8.0 or later" },
   { Icon: Apple, label: "iOS 15.0 or later, sideload only (AltStore or Sideloadly)" },
 ];

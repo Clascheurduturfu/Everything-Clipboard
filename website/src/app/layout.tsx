@@ -19,12 +19,12 @@ const geistMono = Geist_Mono({
 });
 
 const description =
-  "Copy on one device and paste on another. Encrypted text and image clipboard sync for Windows, macOS, Android and iOS. Use the hosted relay or run your own server. $3, paid once.";
+  "Copy on one device and paste on another. Encrypted text and image clipboard sync for Windows, macOS, Linux, Android and iOS. Use the hosted relay or run your own server. $3, paid once.";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://www.everything-clipboard.com"),
   title: {
-    default: "Everything Clipboard - clipboard sync for Windows, macOS, Android and iOS",
+    default: "Everything Clipboard - clipboard sync for Windows, macOS, Linux, Android and iOS",
     template: "%s | Everything Clipboard",
   },
   description,
@@ -34,12 +34,12 @@ export const metadata: Metadata = {
     type: "website",
     siteName: "Everything Clipboard",
     url: "/",
-    title: "Everything Clipboard - clipboard sync for Windows, macOS, Android and iOS",
+    title: "Everything Clipboard - clipboard sync for Windows, macOS, Linux, Android and iOS",
     description,
   },
   twitter: {
     card: "summary_large_image",
-    title: "Everything Clipboard - clipboard sync for Windows, macOS, Android and iOS",
+    title: "Everything Clipboard - clipboard sync for Windows, macOS, Linux, Android and iOS",
     description,
   },
 };

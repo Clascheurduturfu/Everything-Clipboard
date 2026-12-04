@@ -10,6 +10,8 @@ const downloads = [
   // outside the Store (see desktop-client/msix/README.md).
   ["windows-msix", "downloads/everything-clipboard-windows.msix", "../desktop-client/build-output/msix/EverythingClipboard-website.msix"],
   ["macos", "downloads/clipsync-macos.dmg", "../desktop-client/build-output/macos/ClipSync.dmg"],
+  ["linux", "downloads/clipsync-linux.tar.gz", "../desktop-client/build-output/linux/ClipSync-linux.tar.gz"],
+  ["linux-deb", "downloads/clipsync-linux.deb", "../desktop-client/build-output/linux/ClipSync-linux.deb"],
   ["android", "downloads/clipsync-android.apk", "../android-app/ClypSync.apk"],
   ["ios", "downloads/clipsync-ios.ipa", "../ios-app/build/ClipSync-unsigned.ipa"],
 ];

@@ -7,14 +7,20 @@ Published packages and their manifest live on releases, outside tracked source.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import platform
+import posixpath
 import re
+import shlex
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
+import tarfile
+import threading
 import urllib.request
 import zipfile
 
@@ -31,10 +37,100 @@ UPDATE_DIR = os.path.join(os.path.expanduser("~/.clipsync"), "update")
 
 _IS_WINDOWS = platform.system() == "Windows"
 _IS_MACOS = platform.system() == "Darwin"
+_IS_LINUX = platform.system() == "Linux"
 
 
 class UpdateError(Exception):
     pass
+
+
+_REAL_URLOPEN = urllib.request.urlopen
+
+
+def _happy_eyeballs_connect(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None):
+    host, port = address
+    infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    if not infos:
+        raise OSError("getaddrinfo returns an empty list")
+
+    first_family = infos[0][0]
+    primary = [info for info in infos if info[0] == first_family]
+    secondary = [info for info in infos if info[0] != first_family]
+    if not secondary:
+        return socket.create_connection(address, timeout=timeout, source_address=source_address)
+
+    effective_timeout = None if timeout is socket._GLOBAL_DEFAULT_TIMEOUT else timeout
+    lock = threading.Lock()
+    done = threading.Event()
+    winner: list[socket.socket | None] = [None]
+    last_err: list[BaseException | None] = [None]
+    remaining = [2]
+
+    def try_group(group):
+        try:
+            for af, socktype, proto, _, sa in group:
+                if done.is_set():
+                    return
+                sock = None
+                try:
+                    sock = socket.socket(af, socktype, proto)
+                    if effective_timeout is not None:
+                        sock.settimeout(effective_timeout)
+                    if source_address:
+                        sock.bind(source_address)
+                    sock.connect(sa)
+                    with lock:
+                        if winner[0] is None:
+                            winner[0] = sock
+                            done.set()
+                            return
+                    sock.close()
+                    return
+                except BaseException as exc:
+                    if sock is not None:
+                        try:
+                            sock.close()
+                        except OSError:
+                            pass
+                    with lock:
+                        last_err[0] = exc
+        finally:
+            with lock:
+                remaining[0] -= 1
+                if remaining[0] == 0:
+                    done.set()
+
+    t1 = threading.Thread(target=try_group, args=(primary,), daemon=True)
+    t1.start()
+    if not done.wait(0.25):
+        t2 = threading.Thread(target=try_group, args=(secondary,), daemon=True)
+        t2.start()
+    else:
+        with lock:
+            remaining[0] -= 1
+    done.wait()
+    if winner[0] is not None:
+        return winner[0]
+    if last_err[0] is not None:
+        raise last_err[0]
+    raise OSError("Could not connect")
+
+
+class _HappyEyeballsHTTPSConnection(http.client.HTTPSConnection):
+    def connect(self):
+        sock = _happy_eyeballs_connect((self.host, self.port), self.timeout, self.source_address)
+        if getattr(self, "_tunnel_host", None):
+            self.sock = sock
+            self._tunnel()
+            server_hostname = self._tunnel_host
+        else:
+            server_hostname = self.host
+        self.sock = self._context.wrap_socket(sock, server_hostname=server_hostname)
+
+
+class _HappyEyeballsHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_HappyEyeballsHTTPSConnection, req, context=self._context)
 
 
 def _https_context() -> ssl.SSLContext:
@@ -45,7 +141,11 @@ def _https_context() -> ssl.SSLContext:
 
 
 def _open_url(request, timeout):
-    return urllib.request.urlopen(request, timeout=timeout, context=_https_context())
+    context = _https_context()
+    if urllib.request.urlopen is not _REAL_URLOPEN:
+        return urllib.request.urlopen(request, timeout=timeout, context=context)
+    opener = urllib.request.build_opener(_HappyEyeballsHTTPSHandler(context=context))
+    return opener.open(request, timeout=timeout)
 
 
 def parse_version(text: str) -> tuple:
@@ -69,15 +169,17 @@ def platform_key() -> str | None:
         return "windows"
     if _IS_MACOS:
         return "macos"
+    if _IS_LINUX:
+        return "linux"
     return None
 
 
 def install_root() -> str | None:
-    """Folder (Windows) or .app bundle (macOS) of the running packaged app."""
+    """Folder (Windows/Linux) or .app bundle (macOS) of the running packaged app."""
     if not getattr(sys, "frozen", False):
         return None
     exe = os.path.abspath(sys.executable)
-    if _IS_WINDOWS:
+    if _IS_WINDOWS or _IS_LINUX:
         root = os.path.dirname(exe)
         return root if os.path.isdir(os.path.join(root, "_internal")) else None
     if _IS_MACOS:
@@ -156,14 +258,14 @@ def _release_check(current_version: str, channel: str, key: str, timeout: float)
                 continue
             if parse_version(entry.get("version", "")) <= parse_version(current_version):
                 continue
-            name = {"windows": "ClipSync.zip", "macos": "ClipSync.dmg"}[key]
+            name = {"windows": "ClipSync.zip", "macos": "ClipSync.dmg", "linux": "ClipSync-linux.tar.gz"}[key]
             asset, url, digest = release_asset(assets, name)
             if entry.get("sha256") != digest or entry.get("size") != asset["size"]:
                 raise UpdateError("Release package does not match its manifest")
             return {"version": entry["version"], "path": name, "url": url, "sha256": digest,
                     "size": asset["size"], "asset_id": asset["id"], "release_id": release["id"], "channel": channel}
         if newest_missing_platform:
-            platform_name = {"windows": "Windows", "macos": "macOS"}[key]
+            platform_name = {"windows": "Windows", "macos": "macOS", "linux": "Linux"}[key]
             channel_name = "Preview" if channel == "preview" else "Stable"
             raise UpdateError(f"{platform_name} package is not available for {channel_name} {newest_missing_platform} yet.")
         return None
@@ -207,6 +309,8 @@ def apply(package: str, app_root: str, pid: int) -> None:
         _apply_windows(package, app_root, pid)
     elif _IS_MACOS:
         _apply_macos(package, app_root, pid)
+    elif _IS_LINUX:
+        _apply_linux(package, app_root, pid)
     else:
         raise UpdateError("Updates are not supported on this system")
 
@@ -300,6 +404,121 @@ rmdir "$MNT" 2>/dev/null
 rm -f "{package}"
 open "{app_root}"
 """)
+    subprocess.Popen(
+        ["/bin/sh", script],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def _normalize_tar_member(name: str) -> str:
+    clean = name.replace("\\", "/")
+    while clean.startswith("./"):
+        clean = clean[2:]
+    return clean.rstrip("/")
+
+
+def _validate_linux_package(package: str) -> list[tarfile.TarInfo]:
+    """Validate archive safety before extracting a Linux .tar.gz update."""
+    try:
+        with tarfile.open(package, "r:gz") as archive:
+            members = archive.getmembers()
+    except (tarfile.TarError, EOFError, OSError) as exc:
+        raise UpdateError("Invalid update archive") from exc
+
+    expanded = 0
+    has_binary = False
+    has_internal = False
+    for member in members:
+        raw_name = member.name
+        if "\x00" in raw_name or "\\" in raw_name or raw_name.startswith("/"):
+            raise UpdateError("Unsafe path in Linux update archive")
+        norm = _normalize_tar_member(raw_name)
+        if norm in ("", "."):
+            if member.isdir():
+                continue
+            raise UpdateError("Unsafe path in Linux update archive")
+        parts = [p for p in norm.split("/") if p]
+        if any(part in ("..", ".") for part in parts):
+            raise UpdateError("Unsafe path in Linux update archive")
+        if member.isdev() or member.ischr() or member.isblk() or member.isfifo() or member.islnk():
+            raise UpdateError("Unsupported entry type in Linux update archive")
+        if member.issym():
+            target = member.linkname
+            if not target or target.startswith("/") or "\x00" in target:
+                raise UpdateError("Unsafe symlink in Linux update archive")
+            resolved = posixpath.normpath(posixpath.join(posixpath.dirname(norm), target))
+            if resolved == ".." or resolved.startswith("../") or resolved.startswith("/"):
+                raise UpdateError("Unsafe symlink escape in Linux update archive")
+        elif member.isreg():
+            expanded += member.size
+            if expanded > 1024 * 1024 * 1024:
+                raise UpdateError("Expanded Linux update archive is too large")
+            if norm == "ClipSync":
+                has_binary = True
+            if norm.startswith("_internal/"):
+                has_internal = True
+        elif member.isdir():
+            if norm == "_internal":
+                has_internal = True
+        else:
+            raise UpdateError("Unsupported entry type in Linux update archive")
+
+    if not has_binary or not has_internal:
+        raise UpdateError("Update archive does not contain ClipSync and _internal")
+    return members
+
+
+def _apply_linux(package: str, app_root: str, pid: int) -> None:
+    if os.path.exists(os.path.join(app_root, ".package-managed")):
+        raise UpdateError("ClipSync is installed via system package; download the latest .deb to update")
+    if not os.access(app_root, os.W_OK) or not os.access(os.path.dirname(app_root), os.W_OK):
+        raise UpdateError(f"No permission to replace {app_root}")
+
+    _validate_linux_package(package)
+
+    stage = os.path.join(UPDATE_DIR, "stage")
+    update_root = os.path.abspath(UPDATE_DIR)
+    if os.path.commonpath([update_root, os.path.abspath(stage)]) != update_root or os.path.abspath(stage) == update_root:
+        raise UpdateError("Unsafe update staging directory")
+    shutil.rmtree(stage, ignore_errors=True)
+    os.makedirs(stage, exist_ok=True)
+    with tarfile.open(package, "r:gz") as archive:
+        # Members were validated above (including bounded internal relative symlinks).
+        archive.extractall(stage)
+
+    new_exe = os.path.join(stage, "ClipSync")
+    new_internal = os.path.join(stage, "_internal")
+    if not os.path.isfile(new_exe) or not os.path.isdir(new_internal):
+        raise UpdateError("Update archive does not contain ClipSync and _internal")
+
+    script = os.path.join(UPDATE_DIR, "apply-update.sh")
+    q_root = shlex.quote(app_root)
+    q_stage = shlex.quote(stage)
+    q_pkg = shlex.quote(package)
+    with open(script, "w", encoding="utf-8") as f:
+        f.write(f"""#!/bin/sh
+while kill -0 {int(pid)} 2>/dev/null; do sleep 0.3; done
+APP_ROOT={q_root}
+STAGE={q_stage}
+PKG={q_pkg}
+rm -rf "$APP_ROOT/_internal.old" "$APP_ROOT/ClipSync.old"
+if [ -d "$APP_ROOT/_internal" ]; then mv "$APP_ROOT/_internal" "$APP_ROOT/_internal.old" || exit 1; fi
+if [ -f "$APP_ROOT/ClipSync" ]; then mv "$APP_ROOT/ClipSync" "$APP_ROOT/ClipSync.old" || exit 1; fi
+if cp -a "$STAGE/." "$APP_ROOT/" && [ -f "$APP_ROOT/ClipSync" ] && [ -d "$APP_ROOT/_internal" ]; then
+  chmod +x "$APP_ROOT/ClipSync"
+  rm -rf "$APP_ROOT/_internal.old" "$APP_ROOT/ClipSync.old"
+else
+  rm -rf "$APP_ROOT/_internal" "$APP_ROOT/ClipSync"
+  if [ -d "$APP_ROOT/_internal.old" ]; then mv "$APP_ROOT/_internal.old" "$APP_ROOT/_internal"; fi
+  if [ -f "$APP_ROOT/ClipSync.old" ]; then mv "$APP_ROOT/ClipSync.old" "$APP_ROOT/ClipSync"; fi
+fi
+rm -rf "$STAGE" "$PKG"
+"$APP_ROOT/ClipSync" >/dev/null 2>&1 &
+""")
+    os.chmod(script, 0o700)
     subprocess.Popen(
         ["/bin/sh", script],
         start_new_session=True,

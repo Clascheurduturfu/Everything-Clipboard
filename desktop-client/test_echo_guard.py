@@ -117,6 +117,8 @@ class EchoGuardTest(unittest.TestCase):
         app_module.get_clipboard_image = self.fake.get_image
         app_module.set_clipboard_image = lambda png, image: self.fake.set_image(png, image)
         app_module.encrypt_image_payload = lambda device, data, mime, w, h, key: f"IMAGE {w}x{h}"
+        orig_asyncio = app_module.asyncio
+        self.addCleanup(setattr, app_module, "asyncio", orig_asyncio)
         app_module.asyncio = types.SimpleNamespace(
             run_coroutine_threadsafe=lambda coro, loop: self.sent.append(coro),
             Queue=object,

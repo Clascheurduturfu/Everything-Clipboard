@@ -12,7 +12,7 @@ export const maxDuration = 60;
 
 // Bumped on every fix so a deployed build can be identified from the response
 // headers (X-ClipSync-Download-Version) without guessing.
-const ROUTE_VERSION = "2.1";
+const ROUTE_VERSION = "2.2";
 
 type DownloadTarget = {
   filename: string;
@@ -43,6 +43,18 @@ const downloads: Record<string, DownloadTarget> = {
     contentType: "application/x-apple-diskimage",
     blobPath: "downloads/clipsync-macos.dmg",
     mirrorUrl: `${ESIEE_MIRROR}/ClipSync.dmg`,
+  },
+  linux: {
+    filename: "ClipSync-linux.tar.gz",
+    contentType: "application/gzip",
+    blobPath: "downloads/clipsync-linux.tar.gz",
+    mirrorUrl: `${ESIEE_MIRROR}/ClipSync-linux.tar.gz`,
+  },
+  "linux-deb": {
+    filename: "ClipSync-linux.deb",
+    contentType: "application/vnd.debian.binary-package",
+    blobPath: "downloads/clipsync-linux.deb",
+    mirrorUrl: `${ESIEE_MIRROR}/ClipSync-linux.deb`,
   },
   android: {
     filename: "ClipSync-android.apk",
