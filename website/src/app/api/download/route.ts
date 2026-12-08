@@ -12,7 +12,7 @@ export const maxDuration = 60;
 
 // Bumped on every fix so a deployed build can be identified from the response
 // headers (X-ClipSync-Download-Version) without guessing.
-const ROUTE_VERSION = "2.2";
+const ROUTE_VERSION = "2.3";
 
 type DownloadTarget = {
   filename: string;

@@ -66,7 +66,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger("clipsync")
 
-APP_VERSION = "2.0-rc.7"
+APP_VERSION = "2.0"
 _IS_MACOS = platform.system() == "Darwin"
 _IS_LINUX = platform.system() == "Linux"
 
@@ -522,9 +522,114 @@ def _apply_window_icon(root) -> None:
                 pass
 
 
+def _clean_subprocess_env() -> dict[str, str]:
+    env = dict(os.environ)
+    if getattr(sys, "frozen", False):
+        if "LD_LIBRARY_PATH_ORIG" in env:
+            env["LD_LIBRARY_PATH"] = env["LD_LIBRARY_PATH_ORIG"]
+        else:
+            env.pop("LD_LIBRARY_PATH", None)
+    return env
+
+
+def _linux_gtk_script_path() -> str:
+    base = getattr(sys, "_MEIPASS", None)
+    if base and os.path.isdir(base):
+        candidate = os.path.join(base, "linux_prefs_gtk.py")
+        if os.path.isfile(candidate):
+            return candidate
+    candidate = os.path.join(os.path.dirname(os.path.abspath(__file__)), "linux_prefs_gtk.py")
+    return candidate if os.path.isfile(candidate) else ""
+
+
+def _show_linux_gtk_preferences(status_color: str, status_text: str) -> bool | None:
+    """Show the native GTK 3 Preferences dialog on Linux when available.
+
+    Returns True/False when handled by GTK 3, or None to fall back to Tk.
+    """
+    icon_file = asset_path("clipsync.png")
+    auto_check = "--check-updates" in sys.argv
+    app_args = launch_arguments()
+    app_exe = app_args[0]
+    app_script = app_args[1] if len(app_args) > 1 else ""
+
+    try:
+        import linux_prefs_gtk
+
+        if linux_prefs_gtk.has_gtk():
+            return linux_prefs_gtk.show_preferences_dialog(
+                status_color=status_color,
+                status_text=status_text,
+                app_version=APP_VERSION,
+                app_exe=app_exe,
+                app_script=app_script,
+                icon_path=icon_file,
+                auto_check_updates=auto_check,
+            )
+    except Exception as exc:
+        logger.debug("In-process GTK 3 preferences unavailable: %s", exc)
+
+    script = _linux_gtk_script_path()
+    if not script:
+        return None
+
+    env = _clean_subprocess_env()
+    seen: set[str] = set()
+    candidates = [
+        "/usr/bin/python3",
+        "/usr/local/bin/python3",
+        shutil.which("python3") or "",
+    ]
+    for py_bin in candidates:
+        if not py_bin or py_bin in seen or not os.path.isfile(py_bin) or not os.access(py_bin, os.X_OK):
+            continue
+        seen.add(py_bin)
+        try:
+            probe = subprocess.run(
+                [py_bin, "-c", "import gi; gi.require_version('Gtk', '3.0'); from gi.repository import Gtk"],
+                env=env,
+                capture_output=True,
+                timeout=3,
+            )
+            if probe.returncode != 0:
+                continue
+        except Exception:
+            continue
+
+        cmd = [
+            py_bin,
+            script,
+            "--status-color",
+            status_color,
+            "--status-text",
+            status_text,
+            "--app-version",
+            APP_VERSION,
+            "--app-exe",
+            app_exe,
+        ]
+        if app_script:
+            cmd.extend(["--app-script", app_script])
+        if icon_file:
+            cmd.extend(["--icon-path", icon_file])
+        if auto_check:
+            cmd.append("--check-updates")
+        result = subprocess.run(cmd, env=env)
+        if result.returncode in (0, 1):
+            return result.returncode == 0
+        logger.warning("GTK 3 preferences helper exited with code %s; falling back", result.returncode)
+        return None
+    return None
+
+
 def show_preferences_dialog(status_color: str = "gray", status_text: str = "") -> bool:
     """Styled preferences window. It runs in its own short-lived process, so
     its UI toolkit costs nothing once the window is closed."""
+    if _IS_LINUX:
+        gtk_result = _show_linux_gtk_preferences(status_color, status_text)
+        if gtk_result is not None:
+            return gtk_result
+
     try:
         import customtkinter as ctk
     except ImportError:
@@ -537,6 +642,15 @@ def show_preferences_dialog(status_color: str = "gray", status_text: str = "") -
 
     ctk.set_appearance_mode("dark")
     root = ctk.CTk(fg_color=p["bg"])
+    if _IS_LINUX:
+        try:
+            import tkinter.font as tkfont
+
+            families = {f.lower() for f in tkfont.families(root)}
+            if not any("customtkinter" in fam for fam in families):
+                ctk.DrawEngine.preferred_drawing_method = "polygon_shapes"
+        except Exception:
+            ctk.DrawEngine.preferred_drawing_method = "polygon_shapes"
     _apply_window_icon(root)
     if _IS_MACOS:
         def _bring_to_front():
@@ -886,7 +1000,7 @@ def show_preferences_dialog(status_color: str = "gray", status_text: str = "") -
         save_config(config)
         saved["value"] = True
         saved_values = current_values()
-        update_status.configure(text="Saved. Close Preferences to apply connection changes.", text_color=p["green"])
+        save_status.configure(text="Saved. Close to apply changes.", text_color=p["green"])
         if close_after:
             root.destroy()
 
@@ -907,6 +1021,27 @@ def show_preferences_dialog(status_color: str = "gray", status_text: str = "") -
 
     buttons = ctk.CTkFrame(body, fg_color="transparent")
     buttons.pack(fill="x", pady=(2, 0))
+    save_status = ctk.CTkLabel(
+        buttons, text="", font=font(12), text_color=p["text_secondary"], anchor="w", justify="left", wraplength=290
+    )
+    save_status.pack(side="left", fill="x", expand=True, padx=(0, 12))
+
+    def mark_dirty(*_args):
+        try:
+            if current_values() != saved_values:
+                save_status.configure(text="Unsaved changes", text_color=p["orange"])
+            elif saved["value"]:
+                save_status.configure(text="Saved. Close to apply changes.", text_color=p["green"])
+            else:
+                save_status.configure(text="")
+        except Exception:
+            pass
+
+    for entry in (device_entry, server_entry, secret_entry, port_entry):
+        entry.bind("<KeyRelease>", lambda _e: mark_dirty(), add="+")
+    for var in (host_var, custom_server_var, exposure_var, startup_var, hide_dock_var, images_var, updates_var, preview_var):
+        var.trace_add("write", lambda *_a: mark_dirty())
+
     ctk.CTkButton(
         buttons, text="Save", height=38, corner_radius=10, font=font(14, "bold"),
         fg_color=p["blue"], hover_color=p["blue_hover"], command=save_preferences,
@@ -920,6 +1055,7 @@ def show_preferences_dialog(status_color: str = "gray", status_text: str = "") -
     root.protocol("WM_DELETE_WINDOW", close_preferences)
     root.bind("<Escape>", lambda _event: close_preferences())
     if "--check-updates" in sys.argv:
+        tabs.set("General")
         root.after(250, check_updates_in_preferences)
     root.mainloop()
     return saved["value"]
@@ -2196,7 +2332,7 @@ def _arg_value(flag: str, default: str = "") -> str:
 
 if __name__ == "__main__":
     # Read-only support command also verifies HTTPS inside the frozen bundle.
-    if "--check-updates" in sys.argv:
+    if "--check-updates" in sys.argv and "--preferences" not in sys.argv:
         channel = _arg_value("--channel", "preview")
         if channel not in updater.CHANNELS:
             raise SystemExit("Expected --channel main or preview")

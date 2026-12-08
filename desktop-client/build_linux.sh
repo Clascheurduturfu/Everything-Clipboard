@@ -74,6 +74,7 @@ mkdir -p build-output/linux
   --distpath build-output/linux \
   --specpath . \
   --add-data "assets/clipsync.png:assets" \
+  --add-data "linux_prefs_gtk.py:." \
   --collect-data customtkinter \
   --collect-data certifi \
   --collect-submodules customtkinter \
@@ -83,6 +84,7 @@ mkdir -p build-output/linux
   --hidden-import _tkinter \
   --hidden-import linux_clipboard \
   --hidden-import linux_tray \
+  --hidden-import linux_prefs_gtk \
   --hidden-import tray \
   app.py
 
@@ -212,6 +214,7 @@ Priority: optional
 Installed-Size: $INSTALLED_KB
 Maintainer: Everything Clipboard <support@everything-clipboard.online>
 Depends: libc6, libx11-6, libxcb1, libxfixes3, libxrender1, libxext6
+Recommends: python3-gi, gir1.2-gtk-3.0
 Description: Encrypted clipboard sync across desktop and mobile
  Everything Clipboard (ClipSync) synchronizes text and images up to 16 MB
  across Windows, macOS, Linux, Android, and iOS with AES-256-GCM encryption.

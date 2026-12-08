@@ -21,6 +21,7 @@ sys.path.insert(0, ".")
 
 import app  # noqa: E402
 import linux_clipboard  # noqa: E402
+import linux_prefs_gtk  # noqa: E402
 import linux_tray  # noqa: E402
 import tray  # noqa: E402
 
@@ -90,6 +91,64 @@ class LinuxTrayTests(unittest.TestCase):
         with patch.dict(os.environ, env, clear=True), patch.dict(sys.modules, {"gi": fake_gi}):
             tray._select_pystray_backend()
             self.assertEqual(os.environ["PYSTRAY_BACKEND"], "gtk")
+
+    def test_slot_keys_keep_fixed_items_stable_across_menu_transitions(self):
+        items_boot = [
+            linux_tray.MenuItem("ClipSync v2.0", None, enabled=False),
+            linux_tray.MenuItem("Status: Connecting...", None, enabled=False),
+            linux_tray.MenuItem("Recent clips: none", None, enabled=False),
+            linux_tray.Menu.SEPARATOR,
+            linux_tray.MenuItem("Preferences...", lambda *_: None),
+            linux_tray.MenuItem("Check for updates", lambda *_: None),
+            linux_tray.Menu.SEPARATOR,
+            linux_tray.MenuItem("Connect", lambda *_: None),
+            linux_tray.Menu.SEPARATOR,
+            linux_tray.MenuItem("Quit", lambda *_: None),
+        ]
+        items_connected = [
+            linux_tray.MenuItem("ClipSync v2.0", None, enabled=False),
+            linux_tray.MenuItem("Status: Connected", None, enabled=False),
+            linux_tray.MenuItem("Update 2.0.1 available", None, enabled=False),
+            linux_tray.MenuItem("Recent clips", linux_tray.Menu(linux_tray.MenuItem("clip1", lambda *_: None))),
+            linux_tray.Menu.SEPARATOR,
+            linux_tray.MenuItem("Preferences...", lambda *_: None),
+            linux_tray.MenuItem("Install update 2.0.1", lambda *_: None),
+            linux_tray.Menu.SEPARATOR,
+            linux_tray.MenuItem("Disconnect", lambda *_: None),
+            linux_tray.Menu.SEPARATOR,
+            linux_tray.MenuItem("Quit", lambda *_: None),
+        ]
+
+        def keys_for(items):
+            out = {}
+            sep = 0
+            for it in items:
+                k = linux_tray._item_slot_key(it, sep)
+                if it is linux_tray.Menu.SEPARATOR:
+                    sep += 1
+                out[k] = getattr(it, "text", "SEP")
+            return out
+
+        k1 = keys_for(items_boot)
+        k2 = keys_for(items_connected)
+        for fixed in (("leaf", "version"), ("leaf", "status"), ("leaf", "prefs"), ("leaf", "update"), ("leaf", "connect"), ("leaf", "quit"), ("sep", 0), ("sep", 1), ("sep", 2)):
+            self.assertIn(fixed, k1)
+            self.assertIn(fixed, k2)
+        self.assertIn(("leaf", "recent_empty"), k1)
+        self.assertIn(("sub", "Recent clips"), k2)
+        self.assertNotIn(("leaf", "recent_empty"), k2)
+
+    def test_clean_subprocess_env_restores_ld_library_path_when_frozen(self):
+        with patch.object(sys, "frozen", True, create=True):
+            with patch.dict(os.environ, {"LD_LIBRARY_PATH": "/tmp/meipass", "LD_LIBRARY_PATH_ORIG": "/usr/lib"}, clear=True):
+                self.assertEqual(app._clean_subprocess_env()["LD_LIBRARY_PATH"], "/usr/lib")
+            with patch.dict(os.environ, {"LD_LIBRARY_PATH": "/tmp/meipass"}, clear=True):
+                self.assertNotIn("LD_LIBRARY_PATH", app._clean_subprocess_env())
+
+    def test_gtk_preferences_values_match_app_preferences_values(self):
+        a = app._preferences_values("LinuxBox", "wss://custom.example", "sec", True, False, False, True, 8000, True, True, True, False)
+        g = linux_prefs_gtk._preferences_values("LinuxBox", "wss://custom.example", "sec", True, False, False, True, 8000, True, True, True, False)
+        self.assertEqual(a, g)
 
 
 class LinuxClipboardUnitTests(unittest.TestCase):

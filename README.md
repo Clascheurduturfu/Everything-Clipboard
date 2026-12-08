@@ -1,13 +1,14 @@
 # 📋 Everything Clipboard (ClipSync v2.0)
 
-**RC6 Preview:** [release downloads](https://github.com/Clascheurduturfu/Everything-Clipboard/releases/tag/v2.0-rc.6) · [release notes](RELEASE_RC6.md). Generated packages are distributed as release assets; signing credentials stay outside the checkout.
-
+[![Website](https://img.shields.io/badge/website-everything--clipboard.com-2563EB?style=for-the-badge)](https://www.everything-clipboard.com/)
 [![Release](https://img.shields.io/github/v/release/Clascheurduturfu/Everything-Clipboard?style=for-the-badge&color=7C3AED)](https://github.com/Clascheurduturfu/Everything-Clipboard/releases)
-[![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20iOS-blue?style=for-the-badge&color=2563EB)](https://everything-clipboard.online)
+[![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20iOS-blue?style=for-the-badge&color=2563EB)](https://www.everything-clipboard.com/)
 [![License](https://img.shields.io/badge/license-MIT-green?style=for-the-badge&color=059669)](https://github.com/Clascheurduturfu/Everything-Clipboard/blob/main/LICENSE)
 [![Security](https://img.shields.io/badge/security-AES--256--GCM-orange?style=for-the-badge&color=D97706)](#-security-architecture)
 
 **Everything Clipboard** (ClipSync) is a secure, cross-platform, self-hostable utility that instantly synchronizes your clipboard text and **high-resolution images (up to 16 MB)** across **Android, Windows, macOS, Linux, and iOS** devices.
+
+> **Looking for a ready-to-use solution?** Head to **[everything-clipboard.com](https://www.everything-clipboard.com/)** for pre-built installers across all 5 platforms, official **Google Play** and **Microsoft Store** links, and the managed end-to-end encrypted relay — no server setup or build tools required.
 
 No proprietary cloud lock-in. No unencrypted data. Just copy on one device, and paste on another in milliseconds.
 
@@ -68,13 +69,13 @@ Everything Clipboard uses a strict zero-trust model:
 
 ### 1. Download & Install
 
-Download official v2.0 packages directly from [everything-clipboard.online/download](https://everything-clipboard.online/download) or the [GitHub Releases](https://github.com/Clascheurduturfu/Everything-Clipboard/releases) page:
+Download official v2.0 packages from **[everything-clipboard.com](https://www.everything-clipboard.com/)** (ready-to-use installers + managed relay) or the [GitHub Releases](https://github.com/Clascheurduturfu/Everything-Clipboard/releases) page:
 
-- **Windows**: Download [`ClipSync.exe`](https://everything-clipboard.online/download) (or standalone `ClipSync.zip`).
-- **macOS**: Download [`ClipSync.dmg`](https://everything-clipboard.online/download), drag it to `/Applications`, and open.
-- **Linux**: Download [`ClipSync-linux.tar.gz`](https://everything-clipboard.online/download) (universal portable bundle with `./install.sh`) or [`ClipSync-linux.deb`](https://everything-clipboard.online/download) (Debian/Ubuntu/Zorin).
-- **Android**: Download [`ClypSync.apk`](https://everything-clipboard.online/download) or install the Google Play `.aab` bundle.
-- **iOS**: Install [`ClipSync-ios.ipa`](https://everything-clipboard.online/download) via AltStore, Sideloadly, or TrollStore.
+- **Windows**: Install from the [Microsoft Store](https://apps.microsoft.com/detail/9NM290667HZM) or download portable [`ClipSync.zip`](https://www.everything-clipboard.com/account).
+- **macOS**: Download [`ClipSync.dmg`](https://www.everything-clipboard.com/account), drag it to `/Applications`, and open.
+- **Linux**: Download [`ClipSync-linux.deb`](https://www.everything-clipboard.com/account) (Debian/Ubuntu/Zorin) or [`ClipSync-linux.tar.gz`](https://www.everything-clipboard.com/account) (universal portable bundle with `./install.sh`).
+- **Android**: Install from [Google Play](https://play.google.com/store/apps/details?id=com.clipsync) or download [`ClypSync.apk`](https://www.everything-clipboard.com/account).
+- **iOS**: Install [`ClipSync-ios.ipa`](https://www.everything-clipboard.com/account) via AltStore, Sideloadly, or TrollStore.
 
 ---
 

@@ -1,13 +1,13 @@
 import { pageMetadata } from "@/lib/seo";
 import Link from "next/link";
-import { Apple, Check, CheckCircle2, Download, Laptop, Lock, Monitor, ShieldCheck, Smartphone, Terminal } from "lucide-react";
+import { Apple, Check, CheckCircle2, Download, ExternalLink, Laptop, Lock, Monitor, ShieldCheck, Smartphone, Terminal } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
 import { ServerUrl } from "@/components/ServerUrl";
 import { QrModalButton } from "@/components/QrModal";
 import { SignInButton } from "@/components/SignInButton";
-import { StoreBadges } from "@/components/StoreBadges";
+import { GOOGLE_PLAY_URL, MICROSOFT_STORE_URL, MicrosoftIcon, PlayIcon } from "@/components/StoreBadges";
 import { DeleteAccountButton } from "@/components/DeleteAccountButton";
 import { getAccountProfile, fulfillCheckoutSession, recoverPurchaseFromStripe } from "@/lib/entitlements";
 import { getSessionUser } from "@/lib/session";
@@ -21,22 +21,63 @@ export const metadata = pageMetadata({
   indexable: false,
 });
 
-type DownloadItem = {
-  os: "windows" | "windows-msix" | "macos" | "linux" | "linux-deb" | "android" | "ios";
+type DownloadOs = "windows" | "macos" | "linux" | "linux-deb" | "android" | "ios";
+
+type PlatformDownload = {
+  id: string;
   label: string;
-  detail: string;
-  badge: string;
+  subtitle: string;
   Icon: LucideIcon;
+  store?: { label: string; url: string; StoreIcon: "microsoft" | "play" };
+  direct: { os: DownloadOs; label: string; badge: string }[];
+  qr?: "android" | "ios";
+  note?: string;
 };
 
-const downloads: DownloadItem[] = [
-  { os: "windows-msix", label: "Windows", detail: "Windows 10 / 11 (64-bit, .msix installer)", badge: "MSIX", Icon: Monitor },
-  { os: "windows", label: "Windows (portable)", detail: "Windows 10 / 11 (64-bit, .zip, no install)", badge: "Portable zip", Icon: Monitor },
-  { os: "macos", label: "macOS", detail: "macOS 12 or later (Apple Silicon and Intel, .dmg)", badge: "DMG", Icon: Laptop },
-  { os: "linux-deb", label: "Linux (Debian / Ubuntu)", detail: "Debian, Ubuntu, Zorin OS and derivatives (64-bit, .deb)", badge: "DEB", Icon: Terminal },
-  { os: "linux", label: "Linux (portable)", detail: "Any 64-bit Linux distro (X11 and Wayland, .tar.gz)", badge: "Tarball", Icon: Terminal },
-  { os: "android", label: "Android", detail: "Android 8.0 or later (.apk)", badge: "APK", Icon: Smartphone },
-  { os: "ios", label: "iOS", detail: "iOS 15.0 or later (.ipa)", badge: "Sideload IPA", Icon: Apple },
+const platforms: PlatformDownload[] = [
+  {
+    id: "windows",
+    label: "Windows",
+    subtitle: "Windows 10 / 11 (64-bit)",
+    Icon: Monitor,
+    store: { label: "Microsoft Store", url: MICROSOFT_STORE_URL, StoreIcon: "microsoft" },
+    direct: [{ os: "windows", label: "Portable .zip", badge: "No install" }],
+  },
+  {
+    id: "macos",
+    label: "macOS",
+    subtitle: "macOS 12 or later (Apple Silicon & Intel)",
+    Icon: Laptop,
+    direct: [{ os: "macos", label: "Download .dmg", badge: "DMG" }],
+  },
+  {
+    id: "linux",
+    label: "Linux",
+    subtitle: "64-bit, X11 & Wayland",
+    Icon: Terminal,
+    direct: [
+      { os: "linux-deb", label: "Debian / Ubuntu (.deb)", badge: "DEB" },
+      { os: "linux", label: "Portable (.tar.gz)", badge: "Any distro" },
+    ],
+  },
+  {
+    id: "android",
+    label: "Android",
+    subtitle: "Android 8.0 or later",
+    Icon: Smartphone,
+    store: { label: "Google Play", url: GOOGLE_PLAY_URL, StoreIcon: "play" },
+    direct: [{ os: "android", label: "Direct APK", badge: "APK" }],
+    qr: "android",
+  },
+  {
+    id: "ios",
+    label: "iOS",
+    subtitle: "iOS 15.0 or later (sideload only)",
+    Icon: Apple,
+    direct: [{ os: "ios", label: "Download .ipa", badge: "IPA" }],
+    qr: "ios",
+    note: "No App Store or TestFlight build. Install with AltStore or Sideloadly.",
+  },
 ];
 
 const steps = [
@@ -193,63 +234,77 @@ export default async function AccountPage({
               )}
 
               <section className="card p-6 sm:p-8" aria-labelledby="downloads-title">
-                <h2 id="downloads-title" className="text-2xl font-medium tracking-tight text-slate-950 dark:text-white">
-                  Downloads
-                </h2>
-                <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                  {account.purchased
-                    ? "The app is named ClipSync on your device."
-                    : "These unlock as soon as your purchase is complete."}
-                </p>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                  <div>
+                    <h2 id="downloads-title" className="text-2xl font-medium tracking-tight text-slate-950 dark:text-white">
+                      Downloads
+                    </h2>
+                    <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                      {account.purchased
+                        ? "One card per platform. The app is named ClipSync on your device."
+                        : "Direct installers unlock as soon as your purchase is complete."}
+                    </p>
+                  </div>
+                </div>
 
                 <ul className="mt-6 grid gap-4 sm:grid-cols-2">
-                  {downloads.map(({ os, label, detail, badge, Icon }) => (
+                  {platforms.map(({ id, label, subtitle, Icon, store, direct, qr, note }) => (
                     <li
-                      key={os}
-                      className={`card-inner relative flex flex-col gap-4 p-5 ${
-                        account.purchased
-                          ? "transition-colors hover:border-blue-400 focus-within:border-blue-400 dark:hover:border-blue-500"
-                          : "opacity-70"
-                      }`}
+                      key={id}
+                      className={`card-inner flex flex-col gap-4 p-5 ${
+                        id === "ios" ? "sm:col-span-2" : ""
+                      } ${!account.purchased && !store ? "opacity-75" : ""}`}
                     >
-                      <div className="flex items-center justify-between">
-                        <Icon className="h-6 w-6 text-slate-700 dark:text-slate-300" aria-hidden="true" />
-                        <span className="rounded-md bg-slate-200/70 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                          {badge}
-                        </span>
-                      </div>
-                      <div>
-                        <h3 className="text-base font-medium text-slate-950 dark:text-white">{label}</h3>
-                        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">{detail}</p>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <div className="icon-tile">
+                            <Icon className="h-5 w-5" aria-hidden="true" />
+                          </div>
+                          <div>
+                            <h3 className="text-base font-medium text-slate-950 dark:text-white">{label}</h3>
+                            <p className="text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>
+                          </div>
+                        </div>
+                        {account.purchased && qr && <QrModalButton platform={qr} />}
                       </div>
 
-                      {account.purchased ? (
-                        <div className="mt-auto flex items-center justify-between text-sm">
-                          {/* The whole card is the click target: the link stretches over it. */}
+                      {note && <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">{note}</p>}
+
+                      <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
+                        {store && (
                           <a
-                            href={`/api/download?os=${os}`}
-                            className="focus-ring inline-flex items-center gap-1.5 rounded-md font-medium text-blue-700 after:absolute after:inset-0 after:content-[''] dark:text-blue-400"
+                            href={store.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-primary h-9 px-4 text-xs"
                           >
-                            <Download className="h-4 w-4" aria-hidden="true" />
-                            Download
+                            {store.StoreIcon === "microsoft" ? <MicrosoftIcon /> : <PlayIcon />}
+                            <span>{store.label}</span>
+                            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                           </a>
-                          {(os === "android" || os === "ios") && <QrModalButton platform={os} />}
-                        </div>
-                      ) : (
-                        <p className="mt-auto inline-flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400">
-                          <Lock className="h-4 w-4" aria-hidden="true" />
-                          Locked
-                        </p>
-                      )}
+                        )}
+
+                        {account.purchased ? (
+                          direct.map(({ os, label: btnLabel }) => (
+                            <a
+                              key={os}
+                              href={`/api/download?os=${os}`}
+                              className={`btn h-9 px-4 text-xs ${store ? "btn-secondary" : "btn-primary"}`}
+                            >
+                              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>{btnLabel}</span>
+                            </a>
+                          ))
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-2 py-1 text-xs text-slate-500 dark:text-slate-400">
+                            <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                            {store ? "Direct installer locked" : "Locked"}
+                          </span>
+                        )}
+                      </div>
                     </li>
                   ))}
                 </ul>
-
-                <StoreBadges className="mt-6" />
-
-                <p className="mt-5 text-sm text-slate-600 dark:text-slate-400">
-                  iOS has no App Store or TestFlight build. Install the IPA with a sideloading tool such as AltStore or Sideloadly.
-                </p>
               </section>
 
               {account.purchased && (

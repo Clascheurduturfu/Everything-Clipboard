@@ -58,6 +58,32 @@ def _eval_attr(value, item):
     return value(item) if callable(value) else value
 
 
+def _item_slot_key(entry, sep_index: int) -> tuple[str, Any]:
+    """Stable identity key so fixed slots keep their DBusMenu ID across updates."""
+    if entry is SEPARATOR:
+        return ("sep", sep_index)
+    label = str(_eval_attr(entry.text, entry))
+    if isinstance(entry.action, Menu):
+        return ("sub", label)
+    if label.startswith("ClipSync "):
+        return ("leaf", "version")
+    if label.startswith("Status:"):
+        return ("leaf", "status")
+    if label == "Recent clips: none":
+        return ("leaf", "recent_empty")
+    if label.startswith("Preferences"):
+        return ("leaf", "prefs")
+    if label == "Check for updates" or label.startswith("Install update"):
+        return ("leaf", "update")
+    if label in ("Connect", "Disconnect"):
+        return ("leaf", "connect")
+    if label == "Quit":
+        return ("leaf", "quit")
+    if label == "Show Dock Icon":
+        return ("leaf", "dock")
+    return ("leaf", label)
+
+
 def _pil_to_sni_pixmap(image: Image.Image | None) -> list[list[Any]]:
     if image is None:
         return []
@@ -71,7 +97,6 @@ def _pil_to_sni_pixmap(image: Image.Image | None) -> list[list[Any]]:
 def watcher_available(timeout: float = 1.0) -> bool:
     """Return True if a session D-Bus StatusNotifierWatcher is currently active."""
     if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
-        # Even when unset, standard XDG_RUNTIME_DIR/bus may exist; let dbus_fast check.
         runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "")
         if not runtime_dir or not os.path.exists(os.path.join(runtime_dir, "bus")):
             return False
@@ -111,7 +136,6 @@ class StatusNotifierTrayIcon:
         self._sni_iface = None
         self._menu_iface = None
         self._bus = None
-        self._owner = None
         self._stop_requested = False
 
     @property
@@ -184,8 +208,11 @@ class StatusNotifierTrayIcon:
     def _apply_menu(self, menu: Menu | None):
         if not self._menu_iface:
             return
-        rev = self._menu_iface.set_menu(menu)
-        self._menu_iface.LayoutUpdated(rev, 0)
+        rev, prop_updates, removed_props, layout_parents = self._menu_iface.set_menu(menu)
+        if prop_updates or removed_props:
+            self._menu_iface.ItemsPropertiesUpdated(prop_updates, removed_props)
+        for parent_id in layout_parents:
+            self._menu_iface.LayoutUpdated(rev, parent_id)
 
     def _activate_fallback(self):
         if not self._menu_iface:
@@ -233,7 +260,7 @@ class StatusNotifierTrayIcon:
                 return self._status
 
             @dbus_property(access=PropertyAccess.READ)
-            def WindowId(self) -> "u":
+            def WindowId(self) -> "i":
                 return 0
 
             @dbus_property(access=PropertyAccess.READ)
@@ -320,59 +347,114 @@ class StatusNotifierTrayIcon:
             def __init__(self, initial_menu: Menu | None):
                 super().__init__("com.canonical.dbusmenu")
                 self._revision = 1
-                self._nodes: dict[int, dict[str, Any]] = {}
+                self._next_id = 1
+                self._nodes: dict[int, dict[str, Variant]] = {}
                 self._children: dict[int, list[int]] = {}
                 self._actions: dict[int, tuple[Any, MenuItem]] = {}
-                self._build_tree(initial_menu)
+                self._slot_ids: dict[tuple[int, tuple[str, Any]], int] = {}
+                self.set_menu(initial_menu)
 
-            def _build_tree(self, menu: Menu | None):
-                self._nodes = {0: {"children-display": Variant("s", "submenu")}}
-                self._children = {0: []}
-                self._actions = {}
-                next_id = [1]
+            @staticmethod
+            def _variant_equal(a: Variant | None, b: Variant | None) -> bool:
+                if a is None or b is None:
+                    return a is b
+                return a.signature == b.signature and a.value == b.value
 
-                def add_items(parent_id: int, items: list[Any]):
+            def set_menu(
+                self, menu: Menu | None
+            ) -> tuple[int, list[list[Any]], list[list[Any]], list[int]]:
+                old_nodes = self._nodes
+                old_children = self._children
+                old_slot_ids = self._slot_ids
+
+                new_nodes: dict[int, dict[str, Variant]] = {
+                    0: {"children-display": Variant("s", "submenu")}
+                }
+                new_children: dict[int, list[int]] = {0: []}
+                new_actions: dict[int, tuple[Any, MenuItem]] = {}
+                new_slot_ids: dict[tuple[int, tuple[str, Any]], int] = {}
+
+                def build_children(parent_id: int, items: list[Any]):
+                    sep_count = 0
                     for entry in items:
-                        nid = next_id[0]
-                        next_id[0] += 1
-                        self._children[parent_id].append(nid)
+                        slot_key = _item_slot_key(entry, sep_count)
                         if entry is SEPARATOR:
-                            self._nodes[nid] = {
+                            sep_count += 1
+                            props: dict[str, Variant] = {
                                 "type": Variant("s", "separator"),
+                                "label": Variant("s", ""),
                                 "visible": Variant("b", True),
                             }
-                            self._children[nid] = []
-                            continue
-
-                        label = str(_eval_attr(entry.text, entry))
-                        # Escape single underscores so GTK/AppIndicator does not
-                        # consume them as mnemonic accelerators.
-                        props: dict[str, Variant] = {
-                            "label": Variant("s", label.replace("_", "__")),
-                            "enabled": Variant("b", bool(_eval_attr(entry.enabled, entry))),
-                            "visible": Variant("b", bool(_eval_attr(entry.visible, entry))),
-                        }
-                        if entry.checked is not None:
-                            props["toggle-type"] = Variant("s", "checkmark")
-                            props["toggle-state"] = Variant("i", 1 if _eval_attr(entry.checked, entry) else 0)
-                        if isinstance(entry.action, Menu):
-                            props["children-display"] = Variant("s", "submenu")
-                            self._nodes[nid] = props
-                            self._children[nid] = []
-                            add_items(nid, entry.action.items)
                         else:
-                            self._nodes[nid] = props
-                            self._children[nid] = []
-                            if callable(entry.action):
-                                self._actions[nid] = (entry.action, entry)
+                            label = str(_eval_attr(entry.text, entry))
+                            # Escape single underscores so GTK/AppIndicator does not
+                            # consume them as mnemonic accelerators.
+                            props = {
+                                "label": Variant("s", label.replace("_", "__")),
+                                "enabled": Variant("b", bool(_eval_attr(entry.enabled, entry))),
+                                "visible": Variant("b", bool(_eval_attr(entry.visible, entry))),
+                            }
+                            if entry.checked is not None:
+                                props["toggle-type"] = Variant("s", "checkmark")
+                                props["toggle-state"] = Variant(
+                                    "i", 1 if _eval_attr(entry.checked, entry) else 0
+                                )
+                            if isinstance(entry.action, Menu):
+                                props["children-display"] = Variant("s", "submenu")
+
+                        # Reuse IDs only for matching parent + slot key so GNOME
+                        # AppIndicator never triggers _replaceSelf on a type flip,
+                        # while label changes update cleanly via ItemsPropertiesUpdated.
+                        lookup = (parent_id, slot_key)
+                        nid = old_slot_ids.get(lookup)
+                        if nid is None or lookup in new_slot_ids:
+                            nid = self._next_id
+                            self._next_id += 1
+                        new_slot_ids[lookup] = nid
+                        new_children[parent_id].append(nid)
+                        new_nodes[nid] = props
+                        new_children[nid] = []
+
+                        if entry is not SEPARATOR:
+                            if isinstance(entry.action, Menu):
+                                build_children(nid, entry.action.items)
+                            elif callable(entry.action):
+                                new_actions[nid] = (entry.action, entry)
 
                 if menu is not None:
-                    add_items(0, menu.items)
+                    build_children(0, menu.items)
 
-            def set_menu(self, menu: Menu | None) -> int:
-                self._revision += 1
-                self._build_tree(menu)
-                return self._revision
+                prop_updates: list[list[Any]] = []
+                removed_props: list[list[Any]] = []
+                for nid, new_p in new_nodes.items():
+                    if nid == 0 or nid not in old_nodes:
+                        continue
+                    old_p = old_nodes[nid]
+                    changed = {
+                        k: v for k, v in new_p.items()
+                        if not self._variant_equal(old_p.get(k), v)
+                    }
+                    removed = [k for k in old_p if k not in new_p]
+                    if changed:
+                        prop_updates.append([nid, changed])
+                    if removed:
+                        removed_props.append([nid, removed])
+
+                layout_parents: list[int] = []
+                if old_nodes:
+                    for pid, children_ids in new_children.items():
+                        if pid in old_children and old_children[pid] != children_ids:
+                            layout_parents.append(pid)
+                        elif pid not in old_children and children_ids:
+                            layout_parents.append(pid)
+
+                self._nodes = new_nodes
+                self._children = new_children
+                self._actions = new_actions
+                self._slot_ids = new_slot_ids
+                if prop_updates or removed_props or layout_parents:
+                    self._revision += 1
+                return self._revision, prop_updates, removed_props, layout_parents
 
             def default_or_preferences_action(self):
                 for _nid, (cb, item) in self._actions.items():
@@ -454,14 +536,10 @@ class StatusNotifierTrayIcon:
 
             @method()
             def AboutToShow(self, id: "i") -> "b":
-                if id == 0 and tray._menu is not None:
-                    self._build_tree(tray._menu)
                 return False
 
             @method()
             def AboutToShowGroup(self, ids: "ai") -> "aiai":
-                if 0 in ids and tray._menu is not None:
-                    self._build_tree(tray._menu)
                 return [[], []]
 
             @signal()
