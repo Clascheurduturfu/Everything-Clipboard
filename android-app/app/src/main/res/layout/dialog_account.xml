@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:scrollbars="none">
+
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="20dp">
+
+    <TextView
+        style="@style/ClipSync.CardTitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/account" />
+
+    <TextView
+        android:id="@+id/tvDialogAccountStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="@color/cs_text_primary"
+        android:textSize="14sp" />
+
+    <TextView
+        android:id="@+id/tvDialogPaywallPitch"
+        style="@style/ClipSync.Hint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="@string/paywall_pitch" />
+
+    <Button
+        android:id="@+id/btnSignIn"
+        style="@style/ClipSync.Button"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:text="@string/sign_in_google" />
+
+    <Button
+        android:id="@+id/btnBuy"
+        style="@style/ClipSync.Button"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:text="@string/unlock_clipsync" />
+
+    <Button
+        android:id="@+id/btnRestore"
+        style="@style/ClipSync.Button.Secondary"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/restore_purchase" />
+
+    <Button
+        android:id="@+id/btnSignOut"
+        style="@style/ClipSync.Button.Secondary"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:text="@string/sign_out"
+        android:textSize="14sp" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="16dp"
+        android:layout_marginBottom="16dp"
+        android:background="@color/cs_panel_border" />
+
+    <TextView
+        style="@style/ClipSync.CardTitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/privacy_and_data" />
+
+    <Button
+        android:id="@+id/btnPrivacy"
+        style="@style/ClipSync.Button.Secondary"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/privacy_and_data" />
+
+    <Button
+        android:id="@+id/btnDeleteAccount"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="12dp"
+        android:background="?android:attr/selectableItemBackground"
+        android:minHeight="36dp"
+        android:paddingHorizontal="12dp"
+        android:text="@string/delete_account"
+        android:textAllCaps="false"
+        android:textColor="@color/cs_input_hint"
+        android:textSize="12sp" />
+</LinearLayout>
+</ScrollView>

@@ -45,8 +45,8 @@ class PrivacyFlowInstrumentation : Instrumentation() {
         val button = children(activity.window.decorView).filterIsInstance<Button>().first { it.text.toString() == label }
         button.performClick()
     }
-    private fun dialog(activity: MainActivity): AlertDialog {
-        val field = MainActivity::class.java.getDeclaredField("consentDialog").apply { isAccessible = true }
+    private fun dialog(activity: MainActivity, fieldName: String = "consentDialog"): AlertDialog {
+        val field = MainActivity::class.java.getDeclaredField(fieldName).apply { isAccessible = true }
         return field.get(activity) as AlertDialog
     }
     override fun onStart() {
@@ -129,12 +129,9 @@ class PrivacyFlowInstrumentation : Instrumentation() {
             // a new Activity creation that doesn't occur in this case.
             ui { targetContext.startActivity(Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             pause()
-            ui {
-                val privacyButton = main.findViewById<Button>(R.id.btnPrivacy)
-                privacyButton.requestRectangleOnScreen(android.graphics.Rect(0, 0, privacyButton.width, privacyButton.height), true)
-            }
+            ui { main.findViewById<View>(R.id.btnAccount).performClick() }
             pause()
-            ui { main.findViewById<Button>(R.id.btnPrivacy).performClick() }
+            ui { dialog(main, "accountDialog").findViewById<Button>(R.id.btnPrivacy).performClick() }
             val privacy = waitForMonitorWithTimeout(monitor, 5000) ?: error("Privacy screen did not open")
             pause()
             verify(children(privacy.window.decorView).filterIsInstance<TextView>().any {
@@ -145,7 +142,9 @@ class PrivacyFlowInstrumentation : Instrumentation() {
             verify(!PrivacyConsent.isGranted(targetContext), "Withdrawal revokes consent")
             verify(ClipState.connection == ClipState.Connection.IDLE, "Withdrawal stops the sync connection")
             val monitor2 = addMonitor(PrivacyActivity::class.java.name, null, false)
-            ui { main.findViewById<Button>(R.id.btnPrivacy).performClick() }
+            ui { main.findViewById<View>(R.id.btnAccount).performClick() }
+            pause()
+            ui { dialog(main, "accountDialog").findViewById<Button>(R.id.btnPrivacy).performClick() }
             val privacy2 = waitForMonitorWithTimeout(monitor2, 5000) ?: error("Privacy screen did not reopen")
             // Confirm the app's own data-erasure dialog through its visible window.
             ui { clickText(privacy2, "Erase local data") }

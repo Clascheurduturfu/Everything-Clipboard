@@ -28,9 +28,11 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
         const val PREF_SHOW_SEND_NOTIFICATION_ACTION = "show_send_notification_action"
         const val PREF_SERVICE_STATUS = "service_status"
         const val PREF_RUN_IN_BACKGROUND = "service_running"
+        const val DEFAULT_RUN_IN_BACKGROUND = true
         const val PREF_APP_VISIBLE = "app_visible"
         const val PREF_SYNC_IMAGES = "sync_images"
         const val PREF_IMAGES_WIFI_ONLY = "images_wifi_only"
+        const val DEFAULT_SHOW_SEND_NOTIFICATION_ACTION = true
 
         const val ACTION_SEND_TEXT = "com.clipsync.action.SEND_TEXT"
         const val ACTION_REFRESH_NOTIFICATION = "com.clipsync.action.REFRESH_NOTIFICATION"
@@ -448,7 +450,7 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
             .setOnlyAlertOnce(true)
 
         val showSendAction = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(PREF_SHOW_SEND_NOTIFICATION_ACTION, false)
+            .getBoolean(PREF_SHOW_SEND_NOTIFICATION_ACTION, DEFAULT_SHOW_SEND_NOTIFICATION_ACTION)
         if (showSendAction) {
             builder.setStyle(NotificationCompat.BigTextStyle().bigText("$text\nExpand this notification to send your clipboard."))
             val sendIntent = Intent(this, SendClipboardActivity::class.java)
@@ -526,14 +528,14 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
 
     private fun shouldKeepRunning(prefs: android.content.SharedPreferences): Boolean {
         return prefs.getBoolean(PREF_APP_VISIBLE, false) ||
-            prefs.getBoolean(PREF_RUN_IN_BACKGROUND, false) ||
-            prefs.getBoolean(PREF_SHOW_SEND_NOTIFICATION_ACTION, false)
+            prefs.getBoolean(PREF_RUN_IN_BACKGROUND, DEFAULT_RUN_IN_BACKGROUND) ||
+            prefs.getBoolean(PREF_SHOW_SEND_NOTIFICATION_ACTION, DEFAULT_SHOW_SEND_NOTIFICATION_ACTION)
     }
 
     private fun shouldShowNotification(): Boolean {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getBoolean(PREF_RUN_IN_BACKGROUND, false) ||
-            prefs.getBoolean(PREF_SHOW_SEND_NOTIFICATION_ACTION, false)
+        return prefs.getBoolean(PREF_RUN_IN_BACKGROUND, DEFAULT_RUN_IN_BACKGROUND) ||
+            prefs.getBoolean(PREF_SHOW_SEND_NOTIFICATION_ACTION, DEFAULT_SHOW_SEND_NOTIFICATION_ACTION)
     }
 
     private fun maybeStopIfIdle() {

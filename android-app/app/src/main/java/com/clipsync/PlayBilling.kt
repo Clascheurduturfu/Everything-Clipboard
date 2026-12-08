@@ -77,6 +77,10 @@ class PlayBilling(private val activity: Activity, private val listener: Listener
         }
     }
 
+    fun reloadProductIfMissing() {
+        if (product == null && client.isReady) loadProduct()
+    }
+
     /** Re-sends owned purchases so reinstalls restore access and missed acknowledgements retry. */
     fun restore(userInitiated: Boolean) {
         val params = QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.INAPP).build()
@@ -113,7 +117,7 @@ class PlayBilling(private val activity: Activity, private val listener: Listener
                         status == "other_account" -> error
                         status == "pending" -> "Payment pending. ClipSync unlocks once Google confirms it."
                         status == "offline" || status == "error" ->
-                            "Purchase received, but ClipSync could not confirm it yet. It will retry next time you open the app."
+                            "Purchase received; retrying confirmation shortly."
                         else -> error
                     }
                     if (paid || userInitiated || status == "other_account") listener.onPurchaseVerified(paid, message)

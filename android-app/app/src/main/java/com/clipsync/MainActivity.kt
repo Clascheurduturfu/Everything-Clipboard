@@ -48,8 +48,11 @@ class MainActivity : Activity() {
     private lateinit var editServerUrl: EditText
     private lateinit var editSecretKey: EditText
     private lateinit var switchCustomServer: Switch
+    private lateinit var ivAccountPlaceholder: ImageView
+    private lateinit var accountDot: View
     private var pulse: ValueAnimator? = null
     private var consentDialog: AlertDialog? = null
+    private var accountDialog: AlertDialog? = null
     private var returningFromPrivacy = false
     private var refreshingPrivacyControls = false
     private var billing: PlayBilling? = null
@@ -139,7 +142,10 @@ class MainActivity : Activity() {
             }, "Share secret key with a trusted device"))
         }
         switchSendNotificationAction.isChecked =
-            prefs.getBoolean(ClipSyncService.PREF_SHOW_SEND_NOTIFICATION_ACTION, false)
+            prefs.getBoolean(
+                ClipSyncService.PREF_SHOW_SEND_NOTIFICATION_ACTION,
+                ClipSyncService.DEFAULT_SHOW_SEND_NOTIFICATION_ACTION,
+            )
 
         val switchSyncImages = findViewById<Switch>(R.id.switchSyncImages)
         val switchImagesWifiOnly = findViewById<Switch>(R.id.switchImagesWifiOnly)
@@ -155,7 +161,8 @@ class MainActivity : Activity() {
         }
 
         // This toggle means "keep ClipSync alive after the app closes".
-        switchService.isChecked = prefs.getBoolean(ClipSyncService.PREF_RUN_IN_BACKGROUND, false)
+        switchService.isChecked =
+            prefs.getBoolean(ClipSyncService.PREF_RUN_IN_BACKGROUND, ClipSyncService.DEFAULT_RUN_IN_BACKGROUND)
 
         findViewById<Button>(R.id.btnSave).setOnClickListener {
             val paid = Account.isPaid(this)
@@ -208,15 +215,8 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.btnSendClipboard).setOnClickListener { sendClipboardNow() }
         findViewById<Button>(R.id.btnSendImage).setOnClickListener { pickAndSendImage() }
         findViewById<Button>(R.id.btnCopyLast).setOnClickListener { copyLastReceived() }
-        findViewById<Button>(R.id.btnOpenWebsite).setOnClickListener {
-            openExternalUrl("${BuildConfig.API_BASE_URL}/")
-        }
         findViewById<Button>(R.id.btnDownloadApps).setOnClickListener {
             openExternalUrl("${BuildConfig.API_BASE_URL}/account")
-        }
-        findViewById<Button>(R.id.btnPrivacy).setOnClickListener {
-            returningFromPrivacy = true
-            startActivity(Intent(this, PrivacyActivity::class.java))
         }
 
         switchSendNotificationAction.setOnCheckedChangeListener { _, isChecked ->
@@ -227,6 +227,8 @@ class MainActivity : Activity() {
 
             if (hasUsableSettings()) {
                 startClipSyncServiceWithPermissionPrompt(ClipSyncService.ACTION_REFRESH_NOTIFICATION)
+            } else if (isChecked) {
+                requestNotificationPermissionIfNeeded()
             }
         }
 
@@ -234,12 +236,11 @@ class MainActivity : Activity() {
             if (refreshingPrivacyControls) return@setOnCheckedChangeListener
             prefs.edit().putBoolean(ClipSyncService.PREF_RUN_IN_BACKGROUND, isChecked).apply()
             if (isChecked) {
-                if (!hasUsableSettings()) {
-                    Toast.makeText(this, "Set Server URL and Secret Key first!", Toast.LENGTH_SHORT).show()
-                    switchService.isChecked = false
-                    return@setOnCheckedChangeListener
+                if (hasUsableSettings()) {
+                    startClipSyncServiceWithPermissionPrompt(ClipSyncService.ACTION_APP_OPENED)
+                } else {
+                    requestNotificationPermissionIfNeeded()
                 }
-                startClipSyncServiceWithPermissionPrompt(ClipSyncService.ACTION_APP_OPENED)
             } else {
                 if (hasUsableSettings()) {
                     startClipSyncServiceWithPermissionPrompt(ClipSyncService.ACTION_REFRESH_NOTIFICATION)
@@ -262,8 +263,14 @@ class MainActivity : Activity() {
         }
         val saved = getSharedPreferences("clipsync_prefs", MODE_PRIVATE)
         refreshingPrivacyControls = true
-        switchService.isChecked = PrivacyConsent.isGranted(this) && saved.getBoolean(ClipSyncService.PREF_RUN_IN_BACKGROUND, false)
-        switchSendNotificationAction.isChecked = PrivacyConsent.isGranted(this) && saved.getBoolean(ClipSyncService.PREF_SHOW_SEND_NOTIFICATION_ACTION, false)
+        switchService.isChecked = saved.getBoolean(
+            ClipSyncService.PREF_RUN_IN_BACKGROUND,
+            ClipSyncService.DEFAULT_RUN_IN_BACKGROUND,
+        )
+        switchSendNotificationAction.isChecked = saved.getBoolean(
+            ClipSyncService.PREF_SHOW_SEND_NOTIFICATION_ACTION,
+            ClipSyncService.DEFAULT_SHOW_SEND_NOTIFICATION_ACTION,
+        )
         refreshingPrivacyControls = false
         if (hasUsableSettings() && ClipSyncSender.hasUsableSettings(this) && PrivacyConsent.isGranted(this)) {
             startClipSyncServiceWithPermissionPrompt(ClipSyncService.ACTION_APP_OPENED)
@@ -275,11 +282,17 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        accountDialog?.dismiss()
+        consentDialog?.dismiss()
         billing?.stop()
         super.onDestroy()
     }
 
     private fun setupAccount() {
+        ivAccountPlaceholder = findViewById(R.id.ivAccountPlaceholder)
+        accountDot = findViewById(R.id.accountDot)
+        findViewById<View>(R.id.btnAccount).setOnClickListener { showAccountDialog() }
+
         billing = PlayBilling(this, object : PlayBilling.Listener {
             override fun onPrice(formattedPrice: String?) {
                 playPrice = formattedPrice
@@ -297,21 +310,32 @@ class MainActivity : Activity() {
                 onPaidStateChanged()
             }
         }).also { it.start() }
+    }
 
-        findViewById<Button>(R.id.btnSignIn).setOnClickListener { button ->
+    private fun showAccountDialog() {
+        accountDialog?.takeIf { it.isShowing }?.let {
+            renderAccountDialog(it)
+            return
+        }
+        billing?.reloadProductIfMissing()
+        val view = layoutInflater.inflate(R.layout.dialog_account, null)
+        val dialog = AlertDialog.Builder(this).setView(view).create()
+        dialog.setOnDismissListener { if (accountDialog === dialog) accountDialog = null }
+        accountDialog = dialog
+
+        view.findViewById<Button>(R.id.btnSignIn).setOnClickListener { button ->
             button.isEnabled = false
             Account.signIn(this) { error ->
                 button.isEnabled = true
                 if (error != null) Toast.makeText(this, error, Toast.LENGTH_LONG).show()
-                // A website purchase or an earlier Play purchase unlocks right away.
                 billing?.restore(userInitiated = false)
                 onPaidStateChanged()
             }
         }
-        findViewById<Button>(R.id.btnBuy).setOnClickListener {
+        view.findViewById<Button>(R.id.btnBuy).setOnClickListener {
             billing?.launch()?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
         }
-        findViewById<Button>(R.id.btnRestore).setOnClickListener {
+        view.findViewById<Button>(R.id.btnRestore).setOnClickListener {
             Toast.makeText(this, "Checking your purchase…", Toast.LENGTH_SHORT).show()
             billing?.restore(userInitiated = true)
             Account.refresh(this, force = true) { paid ->
@@ -319,11 +343,16 @@ class MainActivity : Activity() {
                 onPaidStateChanged()
             }
         }
-        findViewById<Button>(R.id.btnSignOut).setOnClickListener {
+        view.findViewById<Button>(R.id.btnSignOut).setOnClickListener {
             Account.signOut(this)
             onPaidStateChanged()
         }
-        findViewById<Button>(R.id.btnDeleteAccount).setOnClickListener {
+        view.findViewById<Button>(R.id.btnPrivacy).setOnClickListener {
+            dialog.dismiss()
+            returningFromPrivacy = true
+            startActivity(Intent(this, PrivacyActivity::class.java))
+        }
+        view.findViewById<Button>(R.id.btnDeleteAccount).setOnClickListener {
             AlertDialog.Builder(this).setTitle("Delete your ClipSync account?")
                 .setMessage("This deletes your account and signs you out on every device. " +
                     "A Google Play purchase can be restored later on a new account; " +
@@ -336,6 +365,15 @@ class MainActivity : Activity() {
                 }
                 .setNegativeButton("Cancel", null).show()
         }
+
+        renderAccountDialog(dialog, view)
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(R.drawable.bg_consent)
+        val width = minOf(
+            resources.displayMetrics.widthPixels - (32 * resources.displayMetrics.density).toInt(),
+            (420 * resources.displayMetrics.density).toInt(),
+        )
+        dialog.window?.setLayout(width, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 
     /** Updates server controls when entitlement changes; custom-server sessions keep running. */
@@ -355,19 +393,33 @@ class MainActivity : Activity() {
     private fun renderAccount() {
         val signedIn = Account.isSignedIn(this)
         val paid = Account.isPaid(this)
+        ivAccountPlaceholder.visibility = if (signedIn) View.GONE else View.VISIBLE
+        accountDot.visibility = if (signedIn) View.VISIBLE else View.GONE
+        if (signedIn) {
+            val dotColor = if (paid) R.color.cs_status_green else R.color.cs_accent_blue
+            accountDot.backgroundTintList = ColorStateList.valueOf(getColor(dotColor))
+        }
+        accountDialog?.takeIf { it.isShowing }?.let { renderAccountDialog(it) }
+    }
+
+    private fun renderAccountDialog(dialog: AlertDialog, root: View? = dialog.window?.decorView) {
+        val view = root ?: return
+        val signedIn = Account.isSignedIn(this)
+        val paid = Account.isPaid(this)
         val who = Account.email(this) ?: "Signed in"
-        findViewById<TextView>(R.id.tvAccountStatus).text = when {
+        view.findViewById<TextView>(R.id.tvDialogAccountStatus)?.text = when {
             !signedIn -> getString(R.string.account_signed_out)
             paid -> getString(R.string.account_paid, who)
             else -> getString(R.string.account_unpaid, who)
         }
-        val buy = findViewById<Button>(R.id.btnBuy)
-        buy.text = playPrice?.let { getString(R.string.unlock_clipsync_price, it) } ?: getString(R.string.unlock_clipsync)
-        findViewById<View>(R.id.tvPaywallPitch).visibility = if (paid) View.GONE else View.VISIBLE
-        findViewById<View>(R.id.btnSignIn).visibility = if (signedIn) View.GONE else View.VISIBLE
-        buy.visibility = if (signedIn && !paid) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.btnRestore).visibility = if (signedIn && !paid) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.accountActions).visibility = if (signedIn) View.VISIBLE else View.GONE
+        val buy = view.findViewById<Button>(R.id.btnBuy)
+        buy?.text = playPrice?.let { getString(R.string.unlock_clipsync_price, it) } ?: getString(R.string.unlock_clipsync)
+        view.findViewById<View>(R.id.tvDialogPaywallPitch)?.visibility = if (paid) View.GONE else View.VISIBLE
+        view.findViewById<View>(R.id.btnSignIn)?.visibility = if (signedIn) View.GONE else View.VISIBLE
+        buy?.visibility = if (signedIn && !paid) View.VISIBLE else View.GONE
+        view.findViewById<View>(R.id.btnRestore)?.visibility = if (signedIn && !paid) View.VISIBLE else View.GONE
+        view.findViewById<View>(R.id.btnSignOut)?.visibility = if (signedIn) View.VISIBLE else View.GONE
+        view.findViewById<View>(R.id.btnDeleteAccount)?.visibility = if (signedIn) View.VISIBLE else View.GONE
     }
 
     override fun onPause() {

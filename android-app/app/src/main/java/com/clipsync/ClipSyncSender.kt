@@ -17,8 +17,8 @@ object ClipSyncSender {
 
     fun needsPersistentNotification(context: Context): Boolean {
         val prefs = context.getSharedPreferences(ClipSyncService.PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getBoolean(ClipSyncService.PREF_RUN_IN_BACKGROUND, false) ||
-            prefs.getBoolean(ClipSyncService.PREF_SHOW_SEND_NOTIFICATION_ACTION, false)
+        return prefs.getBoolean(ClipSyncService.PREF_RUN_IN_BACKGROUND, ClipSyncService.DEFAULT_RUN_IN_BACKGROUND) ||
+            prefs.getBoolean(ClipSyncService.PREF_SHOW_SEND_NOTIFICATION_ACTION, ClipSyncService.DEFAULT_SHOW_SEND_NOTIFICATION_ACTION)
     }
 
     /** Returns a human-readable reason if current settings disallow sending an image, or null. */
