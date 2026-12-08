@@ -6,3 +6,7 @@ fastapi
 uvicorn[standard]
 pyinstaller
 customtkinter
+certifi>=2026.2.25
+pyobjc-framework-Cocoa; sys_platform == 'darwin'
+dbus-fast; sys_platform == 'linux'
+python-xlib; sys_platform == 'linux'

@@ -1,11 +1,14 @@
 # 📋 Everything Clipboard (ClipSync v2.0)
 
+[![Website](https://img.shields.io/badge/website-everything--clipboard.com-2563EB?style=for-the-badge)](https://www.everything-clipboard.com/)
 [![Release](https://img.shields.io/github/v/release/Clascheurduturfu/Everything-Clipboard?style=for-the-badge&color=7C3AED)](https://github.com/Clascheurduturfu/Everything-Clipboard/releases)
-[![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20Windows%20%7C%20macOS%20%7C%20iOS-blue?style=for-the-badge&color=2563EB)](https://everything-clipboard.online)
+[![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20iOS-blue?style=for-the-badge&color=2563EB)](https://www.everything-clipboard.com/)
 [![License](https://img.shields.io/badge/license-MIT-green?style=for-the-badge&color=059669)](https://github.com/Clascheurduturfu/Everything-Clipboard/blob/main/LICENSE)
 [![Security](https://img.shields.io/badge/security-AES--256--GCM-orange?style=for-the-badge&color=D97706)](#-security-architecture)
 
-**Everything Clipboard** (ClipSync) is a secure, cross-platform, self-hostable utility that instantly synchronizes your clipboard text and **high-resolution images (up to 16 MB)** across **Android, Windows, macOS, and iOS** devices.
+**Everything Clipboard** (ClipSync) is a secure, cross-platform, self-hostable utility that instantly synchronizes your clipboard text and **high-resolution images (up to 16 MB)** across **Android, Windows, macOS, Linux, and iOS** devices.
+
+> **Looking for a ready-to-use solution?** Head to **[everything-clipboard.com](https://www.everything-clipboard.com/)** for pre-built installers across all 5 platforms, official **Google Play** and **Microsoft Store** links, and the managed end-to-end encrypted relay — no server setup or build tools required.
 
 No proprietary cloud lock-in. No unencrypted data. Just copy on one device, and paste on another in milliseconds.
 
@@ -24,7 +27,7 @@ No proprietary cloud lock-in. No unencrypted data. Just copy on one device, and 
   - **Quick Settings Tile** & persistent notification actions for instant one-tap sync.
   - **Floating Launcher Bubble** for effortless clipboard broadcasting over any app without manual app switching.
   - Sensitive clipboard flagging to prevent third-party keyboard history leakage.
-- 🔄 **Desktop In-App Updater**: Windows and macOS clients automatically check and stage seamless updates from the release channels.
+- 🔄 **Desktop In-App Updater**: Windows, macOS, and portable Linux clients automatically check and stage seamless updates from the release channels.
 
 ---
 
@@ -66,18 +69,19 @@ Everything Clipboard uses a strict zero-trust model:
 
 ### 1. Download & Install
 
-Download official v2.0 packages directly from [everything-clipboard.online/download](https://everything-clipboard.online/download) or the [GitHub Releases](https://github.com/Clascheurduturfu/Everything-Clipboard/releases) page:
+Download official v2.0 packages from **[everything-clipboard.com](https://www.everything-clipboard.com/)** (ready-to-use installers + managed relay) or the [GitHub Releases](https://github.com/Clascheurduturfu/Everything-Clipboard/releases) page:
 
-- **Windows**: Download [`ClipSync.exe`](https://everything-clipboard.online/download) (or standalone `ClipSync.zip`).
-- **macOS**: Download [`ClipSync.dmg`](https://everything-clipboard.online/download), drag it to `/Applications`, and open.
-- **Android**: Download [`ClypSync.apk`](https://everything-clipboard.online/download) or install the Google Play `.aab` bundle.
-- **iOS**: Install [`ClipSync-ios.ipa`](https://everything-clipboard.online/download) via AltStore, Sideloadly, or TrollStore.
+- **Windows**: Install from the [Microsoft Store](https://apps.microsoft.com/detail/9NM290667HZM) or download portable [`ClipSync.zip`](https://www.everything-clipboard.com/account).
+- **macOS**: Download [`ClipSync.dmg`](https://www.everything-clipboard.com/account), drag it to `/Applications`, and open.
+- **Linux**: Download [`ClipSync-linux.deb`](https://www.everything-clipboard.com/account) (Debian/Ubuntu/Zorin) or [`ClipSync-linux.tar.gz`](https://www.everything-clipboard.com/account) (universal portable bundle with `./install.sh`).
+- **Android**: Install from [Google Play](https://play.google.com/store/apps/details?id=com.clipsync) or download [`ClypSync.apk`](https://www.everything-clipboard.com/account).
+- **iOS**: Install [`ClipSync-ios.ipa`](https://www.everything-clipboard.com/account) via AltStore, Sideloadly, or TrollStore.
 
 ---
 
 ## 🛠️ Configuration
 
-### Desktop Client (Windows & macOS)
+### Desktop Client (Windows, macOS & Linux)
 
 ClipSync runs unobtrusively in your system tray / menu bar:
 - **Relay Server Mode**: Connect to any public or self-hosted Everything Clipboard relay server:
@@ -147,7 +151,11 @@ build_windows.bat
 # macOS Application bundle & DMG:
 ./build_macos.sh
 ./build_dmg.sh
+
+# Linux portable tarball (.tar.gz) & Debian package (.deb):
+./build_linux.sh
 ```
+On Debian/Ubuntu when running directly from Python source, install `python3-tk` if your system Python omits Tkinter (and optionally `wl-clipboard` on pure Wayland compositors such as KDE Plasma, Sway, or Hyprland).
 
 ### iOS App
 Requires macOS and XcodeGen:

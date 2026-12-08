@@ -19,6 +19,10 @@ second:
   plain text copy.
 
 ``pbpaste``/``pbcopy`` remain as a fallback when PyObjC is unavailable.
+
+Linux delegates to :mod:`linux_clipboard` (Wayland ``wl-clipboard`` where
+``wlr-data-control`` is supported, in-process X11 with ``XFixes`` and ``INCR``
+for X11/GNOME XWayland, and ``xclip``/``xsel`` fallback).
 """
 
 from __future__ import annotations
@@ -31,6 +35,10 @@ import time
 _SYSTEM = platform.system()
 _IS_WINDOWS = _SYSTEM == "Windows"
 _IS_MACOS = _SYSTEM == "Darwin"
+_IS_LINUX = _SYSTEM == "Linux"
+
+if _IS_LINUX:
+    import linux_clipboard as _linux_clipboard
 
 # --------------------------------------------------------------------------
 # Windows - in-process Win32
@@ -283,6 +291,8 @@ def get_clipboard() -> str:
             return _get_clipboard_windows()
         if _IS_MACOS:
             return _get_clipboard_macos()
+        if _IS_LINUX:
+            return _linux_clipboard.get_clipboard()
 
         result = subprocess.run(
             ["xclip", "-selection", "clipboard", "-o"],
@@ -301,6 +311,8 @@ def set_clipboard(text: str):
             _set_clipboard_windows(text)
         elif _IS_MACOS:
             _set_clipboard_macos(text)
+        elif _IS_LINUX:
+            _linux_clipboard.set_clipboard(text)
         else:
             process = subprocess.Popen(
                 ["xclip", "-selection", "clipboard"],
@@ -314,16 +326,18 @@ def set_clipboard(text: str):
 def clipboard_has_files() -> bool:
     """True when the clipboard currently holds file references.
 
-    A Finder (or Explorer) file copy also publishes a text flavour holding the
-    file names, which is what we sync.  Knowing the real payload is a file lets
-    the caller avoid destroying those references by writing plain text back
-    over them.
+    A Finder (or Explorer / Linux file manager) file copy also publishes a text
+    flavour holding the file names, which is what we sync.  Knowing the real
+    payload is a file lets the caller avoid destroying those references by
+    writing plain text back over them.
     """
     try:
         if _IS_MACOS:
             return _macos_has_files()
         if _IS_WINDOWS:
             return _windows_has_files()
+        if _IS_LINUX:
+            return _linux_clipboard.clipboard_has_files()
     except Exception:
         pass
     return False
@@ -336,6 +350,8 @@ def clipboard_has_image() -> bool:
             return _windows_has_image()
         if _IS_MACOS:
             return any(t in _macos_types() for t in _MAC_IMAGE_TYPES)
+        if _IS_LINUX:
+            return _linux_clipboard.clipboard_has_image()
     except Exception:
         pass
     return False
@@ -355,6 +371,8 @@ def get_clipboard_image():
                 image = Image.open(io.BytesIO(raw))
                 image.load()
                 return image
+        if _IS_LINUX:
+            return _linux_clipboard.get_clipboard_image()
     except Exception:
         pass
     return None
@@ -367,6 +385,8 @@ def set_clipboard_image(png: bytes, image):
             _set_clipboard_image_windows(png, image)
         elif _IS_MACOS and _NS_PASTEBOARD is not None:
             _set_clipboard_image_macos(png)
+        elif _IS_LINUX:
+            _linux_clipboard.set_clipboard_image(png, image)
     except Exception:
         pass
 
@@ -382,6 +402,8 @@ def clipboard_change_token() -> int | None:
             return int(_NS_PASTEBOARD.changeCount())
         if _IS_WINDOWS:
             return int(_user32.GetClipboardSequenceNumber())
+        if _IS_LINUX:
+            return _linux_clipboard.clipboard_change_token()
     except Exception:
         return None
     return None

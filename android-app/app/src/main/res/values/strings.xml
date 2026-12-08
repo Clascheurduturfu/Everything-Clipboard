@@ -1,12 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ClipSync</string>
+    <string name="privacy_and_data">Privacy and data</string>
+    <string name="online_privacy_policy">Open online privacy policy</string>
+    <string name="back_to_clipsync">Back to ClipSync</string>
+    <string name="withdraw_consent">Withdraw consent and stop sync</string>
+    <string name="erase_local_data">Erase local data</string>
+    <string name="erase_local_data_warning">Stop sync and remove the saved server, secret, preferences and image cache? This does not erase the Android system clipboard, copies on other devices or server logs.</string>
+    <string name="clipboard_disclosure_title">Allow clipboard sync?</string>
+    <string name="clipboard_disclosure">While open and connected, ClipSync reads clipboard text and images, encrypts them on your device and sends them to devices with your shared secret. Incoming items replace your clipboard.\n\nOptional background receiving continues with a notification. Anyone with your secret can receive transfers. The relay sees your IP address, room identifier and connection metadata.\n\nYou can stop sync and withdraw consent in Privacy and data.</string>
+    <string name="allow_clipboard_sync">Allow clipboard sync</string>
+    <string name="not_now">Not now</string>
+    <string name="stop_sync">Stop sync</string>
     <string name="subtitle">Clipboard sync</string>
     <string name="connection">Connection</string>
     <string name="device_name">Device name</string>
     <string name="device_name_hint">My phone</string>
     <string name="server_url">Server URL</string>
-    <string name="server_url_hint">wss://your-server</string>
+    <string name="server_url_hint">wss://your-server.example</string>
     <string name="secret_key">Secret key</string>
     <string name="secret_key_hint">Shared secret</string>
     <string name="save_and_connect">Save &amp; Connect</string>
@@ -17,15 +28,45 @@
     <string name="last_image">Last received image</string>
     <string name="sync_images">Sync images (up to 16 MB)</string>
     <string name="images_wifi_only">Images on Wi-Fi only</string>
-    <string name="images_wifi_only_hint">Images are only sent and received when connected to Wi-Fi.</string>
     <string name="run_in_background">Run in background</string>
-    <string name="run_in_background_hint">Keeps syncing after you leave the app (shows a small notification).</string>
-    <string name="show_send_button">Send Clipboard button in notification</string>
+    <string name="run_in_background_hint">Keeps receiving after you leave the app with a notification. Android 15+ limits background data sync to six hours; reopen the app to resume. To send from another app, tap Send Clipboard in the notification or Quick Settings.</string>
+    <string name="show_send_button">Send from notification</string>
+    <string name="show_send_button_hint">Expand the ClipSync notification to see Send Clipboard. Keeps a background connection while enabled.</string>
+    <string name="custom_server_url">Custom server URL</string>
+    <string name="custom_server_hint">Use your own custom relay server for free. Unlock ClipSync Lifetime to turn this off and use the managed relay.</string>
+    <string name="show_key">Show secret key</string>
+    <string name="hide_key">Hide secret key</string>
+    <string name="generate_key">Generate key</string>
+    <string name="share_key">Share key</string>
+    <string name="key_hint">Use the same key on all your devices. Save &amp; Connect applies your changes.</string>
     <string name="status_connected">Connected</string>
     <string name="status_connecting">Connecting…</string>
     <string name="status_disconnected">Disconnected</string>
     <string name="status_idle">Idle</string>
     <string name="status_not_configured">Not configured</string>
     <string name="send_clipboard_action">Send Clipboard</string>
+    <string name="send_image_action">Send Image</string>
+    <string name="image_sync_disabled">Enable Sync images in ClipSync settings first</string>
+    <string name="image_wifi_only_blocked">Image not sent: Wi-Fi only is on</string>
     <string name="quick_settings_tile_label">Send ClipSync</string>
+    <string name="account">Account</string>
+    <string name="account_button_description">Account and privacy</string>
+    <string name="status_locked">Managed relay locked</string>
+    <string name="paywall_pitch">Optional one-time purchase, no subscription. Unlocks the managed relay and downloads for Windows, macOS, Linux and iOS using the same Google account on everything-clipboard.com. Self-hosted custom servers work free without an account.</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="unlock_clipsync">Unlock ClipSync</string>
+    <string name="unlock_clipsync_price">Unlock ClipSync · %1$s</string>
+    <string name="restore_purchase">Restore purchase</string>
+    <string name="sign_out">Sign out</string>
+    <string name="delete_account">Delete account</string>
+    <string name="account_signed_out">Not signed in. Explore the app or connect a custom server for free, or sign in to unlock the managed relay.</string>
+    <string name="account_unpaid">%1$s
+Free custom-server mode active. Unlock ClipSync Lifetime for the managed relay.</string>
+    <string name="account_paid">%1$s
+ClipSync Lifetime ✓ (managed relay unlocked)</string>
+    <string name="official_relay_locked">Unlock ClipSync Lifetime in the top-right account menu to use the managed relay, or enter your own custom server URL.</string>
+    <string name="other_devices">Desktop &amp; iOS apps</string>
+    <string name="other_devices_hint">Get Everything Clipboard for Windows, macOS, Linux and iOS at everything-clipboard.com.</string>
+    <string name="download_other_apps">Download desktop &amp; iOS apps</string>
+    <string name="app_version_label">ClipSync %1$s (%2$d) · Android</string>
 </resources>

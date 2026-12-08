@@ -15,8 +15,10 @@ import os
 from collections import OrderedDict, deque
 import platform
 import re
+import secrets
 import plistlib
 import shutil
+import signal
 import socket
 import ssl
 import subprocess
@@ -27,14 +29,14 @@ import time
 import urllib.error
 import urllib.request
 
-# Preferences runs as its own short-lived process (`app.py --preferences`) and
-# only needs the settings helpers below, so it skips the tray/network imports.
+# Preferences and the read-only update diagnostic run as short-lived processes
+# and skip the tray/clipboard imports, which only the sync process needs.
 # host_server (FastAPI + uvicorn, ~1.5 s to import) is only loaded when the
 # relay is actually started, see ClipSyncApp._start_host.
-_PREFERENCES_PROCESS = "--preferences" in sys.argv
+_PREFERENCES_PROCESS = "--preferences" in sys.argv or "--check-updates" in sys.argv
 
 if not _PREFERENCES_PROCESS:
-    import pystray
+    import tray as pystray
     import websockets
     from PIL import Image, ImageDraw
 
@@ -66,6 +68,32 @@ logger = logging.getLogger("clipsync")
 
 APP_VERSION = "2.0"
 _IS_MACOS = platform.system() == "Darwin"
+_IS_LINUX = platform.system() == "Linux"
+
+
+def _is_store_package() -> bool:
+    """True when running from an MSIX package, i.e. the Microsoft Store build.
+
+    GetCurrentPackageFullName returns ERROR_INSUFFICIENT_BUFFER (122) for a
+    zero-length buffer when the process has package identity, and
+    APPMODEL_ERROR_NO_PACKAGE (15700) otherwise.
+    """
+    if platform.system() != "Windows":
+        return False
+    try:
+        import ctypes
+
+        length = ctypes.c_uint32(0)
+        return ctypes.windll.kernel32.GetCurrentPackageFullName(ctypes.byref(length), None) == 122
+    except (AttributeError, OSError):
+        return False
+
+
+# The Store installs and updates the MSIX itself (policy 10.2.2): the Store
+# build never checks for, downloads or applies its own updates, and start on
+# login is the manifest's startupTask, managed in Windows Settings, because
+# packaged apps get a virtualized HKCU Run key.
+STORE_BUILD = _is_store_package()
 
 # A value that crossed the wire (in either direction) is remembered for this
 # long so the clipboard poller never broadcasts it a second time.
@@ -90,6 +118,7 @@ CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 LOG_FILE = os.path.join(CONFIG_DIR, "clipsync.log")
 LOCK_FILE = os.path.join(CONFIG_DIR, "clipsync.lock")
 DEFAULT_HOST_PORT = 8000
+DEFAULT_RELAY_URL = "wss://serv.everything-clipboard.com"
 RUN_KEY_NAME = "ClipSync"
 MAC_LAUNCH_AGENT = os.path.expanduser("~/Library/LaunchAgents/com.clipsync.app.plist")
 
@@ -97,6 +126,7 @@ DEFAULT_CONFIG = {
     "device_name": platform.node() or "Desktop",
     "server_url": "",
     "normal_server_url": "",
+    "custom_server_url": False,
     "secret_key": "",
     "host_mode": False,
     # False = reachable on the local network only; True = published via ngrok.
@@ -179,14 +209,26 @@ def find_executable(name: str) -> str | None:
         return path
 
     if platform.system() == "Darwin":
-        for candidate in (
+        candidates = (
             f"/opt/homebrew/bin/{name}",
             f"/usr/local/bin/{name}",
             f"/usr/bin/{name}",
             f"/bin/{name}",
-        ):
-            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-                return candidate
+        )
+    elif platform.system() == "Linux":
+        candidates = (
+            os.path.expanduser(f"~/.local/bin/{name}"),
+            f"/usr/local/bin/{name}",
+            f"/snap/bin/{name}",
+            f"/usr/bin/{name}",
+            f"/bin/{name}",
+        )
+    else:
+        candidates = ()
+
+    for candidate in candidates:
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
     return None
 
 
@@ -291,12 +333,23 @@ def ngrok_add_authtoken(token: str) -> tuple[bool, str]:
     return True, "Authtoken saved"
 
 
+def remote_relay_url(config: dict) -> str:
+    return (config.get("normal_server_url") or config.get("server_url", "")) if config.get("custom_server_url", False) else DEFAULT_RELAY_URL
+
+
+def generate_secret_key() -> str:
+    return secrets.token_urlsafe(48)
+
+
 def load_config() -> dict:
     os.makedirs(CONFIG_DIR, exist_ok=True)
     if os.path.exists(CONFIG_FILE):
         try:
             with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-                return {**DEFAULT_CONFIG, **json.load(f)}
+                config = {**DEFAULT_CONFIG, **json.load(f)}
+                if not config.get("host_mode"):
+                    config["server_url"] = remote_relay_url(config)
+                return config
         except Exception as exc:
             logger.warning("Could not load config: %s", exc)
     return dict(DEFAULT_CONFIG)
@@ -427,13 +480,15 @@ STATUS_DOT_COLORS = {
 
 def _preferences_values(device: str, server_url: str, secret: str, startup: bool,
                         host: bool, ngrok: bool, hide_dock: bool, port, sync_images: bool = True,
-                        check_updates: bool = True, preview_channel: bool = False) -> dict:
+                        check_updates: bool = True, preview_channel: bool = False,
+                        custom_server: bool = True) -> dict:
     values = {
         "sync_images": bool(sync_images),
         "check_updates": bool(check_updates),
         "update_channel": "preview" if preview_channel else "main",
         "device_name": device.strip() or "Desktop",
         "normal_server_url": server_url.strip(),
+        "custom_server_url": bool(custom_server),
         "secret_key": secret.strip(),
         "start_on_login": bool(startup),
         "host_mode": bool(host),
@@ -442,13 +497,139 @@ def _preferences_values(device: str, server_url: str, secret: str, startup: bool
         "ngrok_public_url": "",
     }
     values["host_port"] = host_port({"host_port": port})
-    values["server_url"] = local_relay_url(values) if host else server_url.strip()
+    values["server_url"] = local_relay_url(values) if host else remote_relay_url(values)
     return values
+
+
+def _apply_window_icon(root) -> None:
+    if platform.system() == "Windows":
+        ico = asset_path("clipsync.ico")
+        if ico and os.path.exists(ico):
+            try:
+                root.iconbitmap(ico)
+            except Exception:
+                pass
+    elif _IS_LINUX:
+        png = asset_path("clipsync.png")
+        if png and os.path.exists(png):
+            try:
+                import tkinter as tk
+
+                photo = tk.PhotoImage(file=png)
+                root.iconphoto(True, photo)
+                root._clipsync_icon = photo
+            except Exception:
+                pass
+
+
+def _clean_subprocess_env() -> dict[str, str]:
+    env = dict(os.environ)
+    if getattr(sys, "frozen", False):
+        if "LD_LIBRARY_PATH_ORIG" in env:
+            env["LD_LIBRARY_PATH"] = env["LD_LIBRARY_PATH_ORIG"]
+        else:
+            env.pop("LD_LIBRARY_PATH", None)
+    return env
+
+
+def _linux_gtk_script_path() -> str:
+    base = getattr(sys, "_MEIPASS", None)
+    if base and os.path.isdir(base):
+        candidate = os.path.join(base, "linux_prefs_gtk.py")
+        if os.path.isfile(candidate):
+            return candidate
+    candidate = os.path.join(os.path.dirname(os.path.abspath(__file__)), "linux_prefs_gtk.py")
+    return candidate if os.path.isfile(candidate) else ""
+
+
+def _show_linux_gtk_preferences(status_color: str, status_text: str) -> bool | None:
+    """Show the native GTK 3 Preferences dialog on Linux when available.
+
+    Returns True/False when handled by GTK 3, or None to fall back to Tk.
+    """
+    icon_file = asset_path("clipsync.png")
+    auto_check = "--check-updates" in sys.argv
+    app_args = launch_arguments()
+    app_exe = app_args[0]
+    app_script = app_args[1] if len(app_args) > 1 else ""
+
+    try:
+        import linux_prefs_gtk
+
+        if linux_prefs_gtk.has_gtk():
+            return linux_prefs_gtk.show_preferences_dialog(
+                status_color=status_color,
+                status_text=status_text,
+                app_version=APP_VERSION,
+                app_exe=app_exe,
+                app_script=app_script,
+                icon_path=icon_file,
+                auto_check_updates=auto_check,
+            )
+    except Exception as exc:
+        logger.debug("In-process GTK 3 preferences unavailable: %s", exc)
+
+    script = _linux_gtk_script_path()
+    if not script:
+        return None
+
+    env = _clean_subprocess_env()
+    seen: set[str] = set()
+    candidates = [
+        "/usr/bin/python3",
+        "/usr/local/bin/python3",
+        shutil.which("python3") or "",
+    ]
+    for py_bin in candidates:
+        if not py_bin or py_bin in seen or not os.path.isfile(py_bin) or not os.access(py_bin, os.X_OK):
+            continue
+        seen.add(py_bin)
+        try:
+            probe = subprocess.run(
+                [py_bin, "-c", "import gi; gi.require_version('Gtk', '3.0'); from gi.repository import Gtk"],
+                env=env,
+                capture_output=True,
+                timeout=3,
+            )
+            if probe.returncode != 0:
+                continue
+        except Exception:
+            continue
+
+        cmd = [
+            py_bin,
+            script,
+            "--status-color",
+            status_color,
+            "--status-text",
+            status_text,
+            "--app-version",
+            APP_VERSION,
+            "--app-exe",
+            app_exe,
+        ]
+        if app_script:
+            cmd.extend(["--app-script", app_script])
+        if icon_file:
+            cmd.extend(["--icon-path", icon_file])
+        if auto_check:
+            cmd.append("--check-updates")
+        result = subprocess.run(cmd, env=env)
+        if result.returncode in (0, 1):
+            return result.returncode == 0
+        logger.warning("GTK 3 preferences helper exited with code %s; falling back", result.returncode)
+        return None
+    return None
 
 
 def show_preferences_dialog(status_color: str = "gray", status_text: str = "") -> bool:
     """Styled preferences window. It runs in its own short-lived process, so
     its UI toolkit costs nothing once the window is closed."""
+    if _IS_LINUX:
+        gtk_result = _show_linux_gtk_preferences(status_color, status_text)
+        if gtk_result is not None:
+            return gtk_result
+
     try:
         import customtkinter as ctk
     except ImportError:
@@ -461,14 +642,30 @@ def show_preferences_dialog(status_color: str = "gray", status_text: str = "") -
 
     ctk.set_appearance_mode("dark")
     root = ctk.CTk(fg_color=p["bg"])
-    if platform.system() == "Windows":
-        ico = asset_path("clipsync.ico")
-        if ico and os.path.exists(ico):
+    if _IS_LINUX:
+        try:
+            import tkinter.font as tkfont
+
+            families = {f.lower() for f in tkfont.families(root)}
+            if not any("customtkinter" in fam for fam in families):
+                ctk.DrawEngine.preferred_drawing_method = "polygon_shapes"
+        except Exception:
+            ctk.DrawEngine.preferred_drawing_method = "polygon_shapes"
+    _apply_window_icon(root)
+    if _IS_MACOS:
+        def _bring_to_front():
+            set_macos_dock_visible(True, activate=True)
             try:
-                root.iconbitmap(ico)
+                root.lift()
+                root.attributes("-topmost", True)
+                root.after(100, lambda: root.attributes("-topmost", False))
+                root.focus_force()
             except Exception:
                 pass
-    set_macos_dock_visible(True, activate=True)
+
+        root.after(50, _bring_to_front)
+    else:
+        set_macos_dock_visible(True, activate=True)
     root.title("ClipSync Preferences")
     root.resizable(False, False)
 
@@ -550,9 +747,11 @@ def show_preferences_dialog(status_color: str = "gray", status_text: str = "") -
 
     # --- Connection tab
     _, device_entry = field(connection, "Device name", config.get("device_name", "Desktop"), "My laptop")
+    server_box = ctk.CTkFrame(connection, fg_color="transparent")
+    server_box.pack(fill="x")
     _, server_entry = field(
-        connection, "Server URL", config.get("normal_server_url") or config.get("server_url", ""),
-        "wss://your-server",
+        server_box, "Server URL", config.get("normal_server_url") or config.get("server_url") or DEFAULT_RELAY_URL,
+        DEFAULT_RELAY_URL,
     )
     # Collapses to nothing while empty, so the form has no gap.
     hint_holder = ctk.CTkFrame(connection, fg_color="transparent", height=1)
@@ -573,14 +772,33 @@ def show_preferences_dialog(status_color: str = "gray", status_text: str = "") -
         hover_color=p["status_border"], text_color=p["text"], command=toggle_secret,
     )
     reveal.pack(side="left", padx=(8, 0))
+    secret_entry.configure(width=220)
+
+    def generate_key():
+        if secret_entry.get():
+            from tkinter import messagebox
+            if not messagebox.askyesno("Generate a new key?", "Replace the key in this form? Share the new key with your other devices before saving.", parent=root):
+                return
+        secret_entry.delete(0, "end")
+        secret_entry.insert(0, generate_secret_key())
+        key_hint.configure(text="New key ready. Use the same key on your other devices, then Save & Connect.")
+
+    ctk.CTkButton(
+        secret_row, text="Generate", width=86, height=34, corner_radius=8, fg_color=p["panel_border"],
+        hover_color=p["status_border"], text_color=p["text"], command=generate_key,
+    ).pack(side="left", padx=(8, 0))
+    key_hint = small(connection, "Use the same secret key on all your devices.")
 
     # --- Hosting tab
     host_var = ctk.BooleanVar(value=bool(config.get("host_mode")))
+    custom_server_var = ctk.BooleanVar(value=bool(config.get("custom_server_url", False)))
     exposure_var = ctk.StringVar(
         value="ngrok tunnel" if config.get("use_ngrok_with_host") else "Local network"
     )
     small(hosting, "Run the relay on this computer instead of a server. Your other devices connect to it.")
     switch(hosting, "Host the relay on this computer", host_var, command=lambda: refresh_hosting())
+    custom_server_switch = switch(hosting, "Custom server URL", custom_server_var, command=lambda: refresh_hosting())
+    small(hosting, "Turn off to use the default ClipSync relay. Your custom address is kept.")
     details = ctk.CTkFrame(hosting, fg_color="transparent")
     reach_row = ctk.CTkFrame(details, fg_color="transparent")
     reach_row.pack(fill="x", padx=8, pady=(4, 2))
@@ -651,6 +869,11 @@ def show_preferences_dialog(status_color: str = "gray", status_text: str = "") -
 
     def refresh_hosting():
         hosting_on = bool(host_var.get())
+        custom_server_switch.configure(state="disabled" if hosting_on else "normal")
+        if custom_server_var.get() and not hosting_on:
+            server_box.pack(fill="x", before=hint_holder)
+        else:
+            server_box.pack_forget()
         if hosting_on:
             details.pack(fill="x")
             server_entry.configure(state="disabled", text_color=p["text_secondary"])
@@ -688,65 +911,182 @@ def show_preferences_dialog(status_color: str = "gray", status_text: str = "") -
     startup_var = ctk.BooleanVar(value=bool(config.get("start_on_login")))
     hide_dock_var = ctk.BooleanVar(value=bool(config.get("hide_dock_icon", True)))
     images_var = ctk.BooleanVar(value=bool(config.get("sync_images", True)))
-    switch(general, "Start ClipSync on login", startup_var)
+    if STORE_BUILD:
+        startup_row = ctk.CTkFrame(general, fg_color="transparent")
+        startup_row.pack(fill="x", padx=8, pady=(6, 2))
+        ctk.CTkLabel(
+            startup_row, text="Start on login: Windows Settings > Apps > Startup", font=font(13),
+            text_color=p["text"], anchor="w",
+        ).pack(side="left", fill="x", expand=True)
+        ctk.CTkButton(
+            startup_row, text="Open", width=72, height=28, corner_radius=8,
+            fg_color=p["panel_border"], hover_color=p["status_border"], text_color=p["text"],
+            command=lambda: os.startfile("ms-settings:startupapps"),
+        ).pack(side="right")
+    else:
+        switch(general, "Start ClipSync on login", startup_var)
     switch(general, "Sync images (up to 16 MB)", images_var)
     if _IS_MACOS:
         switch(general, "Hide Dock icon when no window is open", hide_dock_var)
     updates_var = ctk.BooleanVar(value=bool(config.get("check_updates", True)))
     preview_var = ctk.BooleanVar(value=config.get("update_channel", "main") == "preview")
-    switch(general, "Check for updates automatically", updates_var)
-    switch(general, "Developer: preview updates (preview branch)", preview_var)
+    if not STORE_BUILD:
+        switch(general, "Check for updates automatically", updates_var)
+        switch(general, "Developer: preview updates (preview branch)", preview_var)
+
+    update_row = ctk.CTkFrame(general, fg_color="transparent")
+    update_row.pack(fill="x", padx=8, pady=(6, 2))
+    update_status = ctk.CTkLabel(update_row, text="", font=font(12), text_color=p["text_secondary"], anchor="w")
+    update_status.pack(side="left", fill="x", expand=True)
+    update_spinner = ctk.CTkProgressBar(update_row, width=72, height=5)
+    update_spinner.pack(side="right", padx=(8, 0))
+    update_spinner.stop()
+    update_spinner.pack_forget()
+    update_button = ctk.CTkButton(
+        general, text="Check for updates", width=160, height=32, corner_radius=8,
+        fg_color=p["panel_border"], hover_color=p["status_border"], text_color=p["text"],
+    )
+    if not STORE_BUILD:
+        update_button.pack(anchor="w", padx=8, pady=(0, 6))
+
+    def check_updates_in_preferences():
+        if STORE_BUILD:
+            return
+        channel = "preview" if preview_var.get() else "main"
+        channel_name = "Preview" if channel == "preview" else "Stable"
+        update_button.configure(state="disabled", text="Checking...")
+        update_status.configure(text=f"Checking the {channel_name} channel…")
+        update_spinner.pack(side="right", padx=(8, 0))
+        update_spinner.start()
+
+        def work():
+            try:
+                result = updater.check(APP_VERSION, channel)
+                message = f"Version {result['version']} is available." if result else f"ClipSync {APP_VERSION} is up to date."
+                color = p["green"] if result else p["text_secondary"]
+            except updater.UpdateError as exc:
+                message, color = str(exc), p["orange"]
+            def finish():
+                update_spinner.stop()
+                update_spinner.pack_forget()
+                update_status.configure(text=message, text_color=color)
+                update_button.configure(state="normal", text="Check again")
+            try:
+                root.after(0, finish)
+            except Exception:
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    update_button.configure(command=check_updates_in_preferences)
 
     refresh_hosting()
     root.minsize(520, 0)
     if host_var.get():
         tabs.set("Hosting")
 
-    def save_and_close(_event=None):
-        config.update(
-            _preferences_values(
+    def current_values():
+        return _preferences_values(
                 device_entry.get(), server_entry.get(), secret_entry.get(), startup_var.get(),
                 host_var.get(), exposure_var.get() == "ngrok tunnel", hide_dock_var.get(), port_entry.get(),
-                images_var.get(), updates_var.get(), preview_var.get(),
+                images_var.get(), updates_var.get(), preview_var.get(), custom_server_var.get(),
             )
-        )
+
+    saved_values = current_values()
+
+    def save_preferences(close_after=False):
+        nonlocal saved_values
+        config.update(current_values())
         save_config(config)
         saved["value"] = True
+        saved_values = current_values()
+        save_status.configure(text="Saved. Close to apply changes.", text_color=p["green"])
+        if close_after:
+            root.destroy()
+
+    def close_preferences():
+        values = current_values()
+        if values != saved_values:
+            from tkinter import messagebox
+            choice = messagebox.askyesnocancel(
+                "Unsaved changes", "Save your changes before closing?\n\nYes: Save and close\nNo: Discard changes\nCancel: Keep editing",
+                parent=root,
+            )
+            if choice is None:
+                return
+            if choice:
+                save_preferences(close_after=True)
+                return
         root.destroy()
 
     buttons = ctk.CTkFrame(body, fg_color="transparent")
     buttons.pack(fill="x", pady=(2, 0))
+    save_status = ctk.CTkLabel(
+        buttons, text="", font=font(12), text_color=p["text_secondary"], anchor="w", justify="left", wraplength=290
+    )
+    save_status.pack(side="left", fill="x", expand=True, padx=(0, 12))
+
+    def mark_dirty(*_args):
+        try:
+            if current_values() != saved_values:
+                save_status.configure(text="Unsaved changes", text_color=p["orange"])
+            elif saved["value"]:
+                save_status.configure(text="Saved. Close to apply changes.", text_color=p["green"])
+            else:
+                save_status.configure(text="")
+        except Exception:
+            pass
+
+    for entry in (device_entry, server_entry, secret_entry, port_entry):
+        entry.bind("<KeyRelease>", lambda _e: mark_dirty(), add="+")
+    for var in (host_var, custom_server_var, exposure_var, startup_var, hide_dock_var, images_var, updates_var, preview_var):
+        var.trace_add("write", lambda *_a: mark_dirty())
+
     ctk.CTkButton(
-        buttons, text="Save & Connect", height=38, corner_radius=10, font=font(14, "bold"),
-        fg_color=p["blue"], hover_color=p["blue_hover"], command=save_and_close,
+        buttons, text="Save", height=38, corner_radius=10, font=font(14, "bold"),
+        fg_color=p["blue"], hover_color=p["blue_hover"], command=save_preferences,
     ).pack(side="right")
     ctk.CTkButton(
-        buttons, text="Cancel", width=90, height=38, corner_radius=10, font=font(14),
+        buttons, text="Close", width=90, height=38, corner_radius=10, font=font(14),
         fg_color="transparent", border_width=1, border_color=p["panel_border"],
-        hover_color=p["panel"], text_color=p["text_secondary"], command=root.destroy,
+        hover_color=p["panel"], text_color=p["text_secondary"], command=close_preferences,
     ).pack(side="right", padx=(0, 10))
 
-    root.bind("<Return>", save_and_close)
-    root.bind("<Escape>", lambda _event: root.destroy())
+    root.protocol("WM_DELETE_WINDOW", close_preferences)
+    root.bind("<Escape>", lambda _event: close_preferences())
+    if "--check-updates" in sys.argv:
+        tabs.set("General")
+        root.after(250, check_updates_in_preferences)
     root.mainloop()
     return saved["value"]
 
 
 def _show_basic_preferences_dialog() -> bool:
-    import tkinter as tk
+    try:
+        import tkinter as tk
+    except ImportError:
+        logger.error("tkinter is unavailable; install python3-tk or run the packaged ClipSync app")
+        return False
 
     config = load_config()
     root = tk.Tk()
-    if platform.system() == "Windows":
-        ico = asset_path("clipsync.ico")
-        if ico and os.path.exists(ico):
-            try:
-                root.iconbitmap(ico)
-            except Exception:
-                pass
+    _apply_window_icon(root)
     # The preferences window is its own process, so it owns the Dock icon only
     # while it is open and the icon disappears again when it closes.
-    set_macos_dock_visible(True, activate=True)
+    if _IS_MACOS:
+        def _bring_to_front():
+            set_macos_dock_visible(True, activate=True)
+            try:
+                root.lift()
+                root.attributes("-topmost", True)
+                root.after(100, lambda: root.attributes("-topmost", False))
+                root.focus_force()
+            except Exception:
+                pass
+
+        root.after(50, _bring_to_front)
+    else:
+        set_macos_dock_visible(True, activate=True)
     root.title("ClipSync Preferences")
     root.resizable(False, False)
     root.configure(padx=18, pady=16)
@@ -754,6 +1094,7 @@ def _show_basic_preferences_dialog() -> bool:
     device_var = tk.StringVar(value=config.get("device_name", "Desktop"))
     server_var = tk.StringVar(value=config.get("normal_server_url") or config.get("server_url", ""))
     secret_var = tk.StringVar(value=config.get("secret_key", ""))
+    custom_var = tk.BooleanVar(value=bool(config.get("custom_server_url", False)))
     startup_var = tk.BooleanVar(value=bool(config.get("start_on_login")))
     host_var = tk.BooleanVar(value=bool(config.get("host_mode")))
     ngrok_var = tk.BooleanVar(value=bool(config.get("use_ngrok_with_host")))
@@ -766,8 +1107,21 @@ def _show_basic_preferences_dialog() -> bool:
 
     root.columnconfigure(1, minsize=320)
     row("Device name", tk.Entry(root, textvariable=device_var, width=42), 0)
-    row("Server URL", tk.Entry(root, textvariable=server_var, width=42), 1)
-    row("Secret key", tk.Entry(root, textvariable=secret_var, width=42, show="*"), 2)
+    server_label = tk.Label(root, text="Server URL", anchor="w")
+    server_field = tk.Entry(root, textvariable=server_var, width=42)
+    server_label.grid(row=1, column=0, sticky="w", pady=5)
+    server_field.grid(row=1, column=1, sticky="ew", pady=5)
+    secret_frame = tk.Frame(root)
+    tk.Entry(secret_frame, textvariable=secret_var, width=30, show="*").pack(side="left", fill="x", expand=True)
+    tk.Button(secret_frame, text="Generate", command=lambda: secret_var.set(generate_secret_key())).pack(side="left", padx=(8, 0))
+    row("Secret key", secret_frame, 2)
+    def refresh_custom():
+        for widget in (server_label, server_field):
+            widget.grid() if custom_var.get() else widget.grid_remove()
+    tk.Checkbutton(root, text="Custom server URL", variable=custom_var, command=refresh_custom).grid(
+        row=8, column=0, columnspan=2, sticky="w", pady=2
+    )
+    refresh_custom()
     tk.Checkbutton(root, text="Start ClipSync on login", variable=startup_var).grid(
         row=3, column=0, columnspan=2, sticky="w", pady=(10, 2)
     )
@@ -791,7 +1145,7 @@ def _show_basic_preferences_dialog() -> bool:
                 device_var.get(), server_var.get(), secret_var.get(), startup_var.get(),
                 host_var.get(), ngrok_var.get(), hide_dock_var.get(), host_port(config),
                 bool(config.get("sync_images", True)), bool(config.get("check_updates", True)),
-                config.get("update_channel") == "preview",
+                config.get("update_channel") == "preview", custom_var.get(),
             )
         )
         save_config(config)
@@ -879,9 +1233,27 @@ class ClipSyncApp:
         self.icon.title = "ClipSync - Disconnected"
         if platform.system() == "Windows":
             self._setup_windows_shutdown_handler()
+        elif _IS_LINUX or _IS_MACOS:
+            self._setup_posix_signal_handlers()
         # pystray has created NSApp by now; settle the Dock icon before run().
         self._apply_dock_policy()
         self._refresh_tray()
+
+    def _setup_posix_signal_handlers(self):
+        if threading.current_thread() is not threading.main_thread():
+            return
+
+        def handle_signal(signum, _frame):
+            logger.info("Signal %s received. Stopping ClipSync...", signum)
+            self.is_running = False
+            self.stop_event.set()
+            threading.Thread(target=self._quit, daemon=True).start()
+
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                signal.signal(sig, handle_signal)
+            except Exception:
+                pass
 
     def _setup_windows_shutdown_handler(self):
         try:
@@ -947,9 +1319,10 @@ class ClipSyncApp:
             [
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem("Preferences...", self._open_preferences_from_tray),
-                self._update_menu_item(),
             ]
         )
+        if not STORE_BUILD:
+            items.append(self._update_menu_item())
         if _IS_MACOS:
             items.append(
                 pystray.MenuItem(
@@ -1062,7 +1435,7 @@ class ClipSyncApp:
     def _open_preferences_from_tray(self, icon=None, item=None):
         self.open_preferences()
 
-    def open_preferences(self):
+    def open_preferences(self, check_updates=False):
         if self.preferences_open:
             return
 
@@ -1070,16 +1443,17 @@ class ClipSyncApp:
             self.preferences_open = True
             try:
                 status_color, status_text = self._current_status()
-                process = subprocess.Popen(
-                    launch_arguments(
-                        [
+                arguments = [
                             "--preferences",
                             "--status-color",
                             status_color,
                             "--status-text",
                             status_text,
                         ]
-                    ),
+                if check_updates:
+                    arguments.append("--check-updates")
+                process = subprocess.Popen(
+                    launch_arguments(arguments),
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
@@ -1126,7 +1500,7 @@ class ClipSyncApp:
                     self.config["normal_server_url"] = normal_url
                 self.config["server_url"] = local_relay_url(self.config)
             else:
-                self.config["server_url"] = self.config.get("normal_server_url", "")
+                self.config["server_url"] = remote_relay_url(self.config)
                 self.config["ngrok_public_url"] = ""
 
             save_config(self.config)
@@ -1147,7 +1521,7 @@ class ClipSyncApp:
 
     def _enable_host_mode(self, reconnect: bool = True):
         with self.config_lock:
-            if self.config.get("server_url") and not is_local_relay_url(self.config["server_url"]):
+            if self.config.get("custom_server_url", True) and self.config.get("server_url") and not is_local_relay_url(self.config["server_url"]):
                 self.config["normal_server_url"] = self.config["server_url"]
             self.config["host_mode"] = True
             self.config["server_url"] = local_relay_url(self.config)
@@ -1170,7 +1544,7 @@ class ClipSyncApp:
         with self.config_lock:
             self.config["host_mode"] = False
             self.config["ngrok_public_url"] = ""
-            self.config["server_url"] = self.config.get("normal_server_url", "")
+            self.config["server_url"] = remote_relay_url(self.config)
             save_config(self.config)
         self.host_problem = None
         self._refresh_tray()
@@ -1387,6 +1761,7 @@ class ClipSyncApp:
                     ping_interval=20,
                     ping_timeout=10,
                     close_timeout=5,
+                    happy_eyeballs_delay=0.25,
                     # websockets refuses incoming messages over 1 MiB by default.
                     max_size=WS_MAX_MESSAGE_BYTES,
                 ) as ws:
@@ -1626,7 +2001,7 @@ class ClipSyncApp:
                 if not content:
                     continue
 
-                logger.info("Received from %s: %s...", device, content[:40])
+                logger.info("Received text from %s: %d characters", device, len(content))
                 self.last_received_device = device
                 self.last_received_content = content
                 self._remember_recent_clip(device, content)
@@ -1645,7 +2020,7 @@ class ClipSyncApp:
                 if len(message) <= CHUNK_SIZE:
                     await ws.send(message)
                 else:
-                    msg_id = uuid.uuid4().hex[:12]
+                    msg_id = secrets.token_hex(6)
                     total = (len(message) + CHUNK_SIZE - 1) // CHUNK_SIZE
                     logger.info("Sending chunked message %s: %d bytes in %d chunks", msg_id, len(message), total)
                     for idx in range(total):
@@ -1723,17 +2098,21 @@ class ClipSyncApp:
                         self.key,
                     )
                     asyncio.run_coroutine_threadsafe(self.send_queue.put(payload), self.ws_loop)
-                    logger.info("Sent: %s...", current[:40])
+                    logger.info("Sent text: %d characters", len(current))
             except Exception:
                 pass
             time.sleep(0.25)
 
     def _set_start_on_login(self, enabled: bool):
         system = platform.system()
+        if STORE_BUILD:
+            return  # The manifest startupTask, toggled in Windows Settings.
         if system == "Windows":
             self._set_windows_startup(enabled)
         elif system == "Darwin":
             self._set_macos_startup(enabled)
+        elif system == "Linux":
+            self._set_linux_startup(enabled)
         else:
             logger.info("Start on login is not implemented for %s", system)
 
@@ -1777,6 +2156,64 @@ class ClipSyncApp:
             except FileNotFoundError:
                 pass
 
+    def _linux_autostart_path(self) -> str:
+        config_home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+        return os.path.join(config_home, "autostart", "clipsync.desktop")
+
+    @staticmethod
+    def _format_desktop_exec(args: list[str]) -> str:
+        formatted = []
+        for arg in args:
+            escaped = (
+                arg.replace("\\", "\\\\")
+                .replace('"', '\\"')
+                .replace("$", "\\$")
+                .replace("`", "\\`")
+                .replace("%", "%%")
+            )
+            if any(ch in arg for ch in (' ', '\t', '\n', '"', "'", "\\", ">", "<", "~", "|", "&", ";", "$", "*", "?", "#", "(", ")")):
+                formatted.append(f'"{escaped}"')
+            else:
+                formatted.append(escaped)
+        return " ".join(formatted)
+
+    def _linux_desktop_icon(self) -> str:
+        for candidate in (
+            "/usr/share/icons/hicolor/256x256/apps/clipsync.png",
+            os.path.expanduser("~/.local/share/icons/hicolor/256x256/apps/clipsync.png"),
+        ):
+            if os.path.exists(candidate):
+                return "clipsync"
+        return asset_path("clipsync.png") or "clipsync"
+
+    def _set_linux_startup(self, enabled: bool):
+        desktop_file = self._linux_autostart_path()
+        if enabled:
+            os.makedirs(os.path.dirname(desktop_file), exist_ok=True)
+            appimage = os.environ.get("APPIMAGE")
+            args = [appimage] if appimage and getattr(sys, "frozen", False) else self._launch_arguments()
+            exec_line = self._format_desktop_exec(args)
+            icon_value = self._linux_desktop_icon()
+            content = (
+                "[Desktop Entry]\n"
+                "Type=Application\n"
+                "Name=ClipSync\n"
+                "Comment=Encrypted clipboard sync\n"
+                f"Exec={exec_line}\n"
+                f"Icon={icon_value}\n"
+                "Terminal=false\n"
+                "Categories=Utility;\n"
+                "StartupNotify=false\n"
+                "X-GNOME-Autostart-enabled=true\n"
+            )
+            with open(desktop_file, "w", encoding="utf-8") as f:
+                f.write(content)
+        else:
+            try:
+                os.remove(desktop_file)
+            except FileNotFoundError:
+                pass
+
     # ------------------------------------------------------------------
     # Updates
     # ------------------------------------------------------------------
@@ -1790,7 +2227,7 @@ class ClipSyncApp:
         return pystray.MenuItem("Check for updates", self._check_updates_from_tray)
 
     def _check_updates_from_tray(self, icon=None, item=None):
-        threading.Thread(target=self._check_for_update, kwargs={"manual": True}, daemon=True).start()
+        self.open_preferences(check_updates=True)
 
     def _check_for_update(self, manual: bool = False):
         if not self._update_busy.acquire(blocking=False):
@@ -1831,7 +2268,7 @@ class ClipSyncApp:
 
     def _install_update(self):
         update = self.available_update
-        root = updater.install_root()
+        root = None if STORE_BUILD else updater.install_root()
         if not update or root is None or not self._update_busy.acquire(blocking=False):
             return
         try:
@@ -1871,7 +2308,8 @@ class ClipSyncApp:
 
         if self.config.get("server_url") and self.config.get("secret_key"):
             self._connect()
-        threading.Thread(target=self._update_loop, daemon=True).start()
+        if not STORE_BUILD:
+            threading.Thread(target=self._update_loop, daemon=True).start()
         logger.info("Tray icon setup finished")
 
     def run(self):
@@ -1893,6 +2331,21 @@ def _arg_value(flag: str, default: str = "") -> str:
 
 
 if __name__ == "__main__":
+    # Read-only support command also verifies HTTPS inside the frozen bundle.
+    if "--check-updates" in sys.argv and "--preferences" not in sys.argv:
+        channel = _arg_value("--channel", "preview")
+        if channel not in updater.CHANNELS:
+            raise SystemExit("Expected --channel main or preview")
+        try:
+            update = updater.check(APP_VERSION, channel)
+            print(json.dumps({"version": APP_VERSION, "channel": channel,
+                              "status": "update_available" if update else "up_to_date",
+                              "available_version": update["version"] if update else None}))
+        except updater.UpdateError as exc:
+            print(json.dumps({"version": APP_VERSION, "status": "error", "error": str(exc)}))
+            raise SystemExit(1)
+        raise SystemExit(0)
+
     if "--preferences" in sys.argv:
         configure_file_logging()
         try:

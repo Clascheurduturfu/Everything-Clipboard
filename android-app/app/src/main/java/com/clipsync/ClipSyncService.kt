@@ -24,18 +24,21 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
         private const val TAG = "ClipSyncService"
         private const val NOTIFICATION_ID = 1
         private const val CHANNEL_ID = "clipsync_channel"
-        private const val PREFS_NAME = "clipsync_prefs"
+        const val PREFS_NAME = "clipsync_prefs"
         const val PREF_SHOW_SEND_NOTIFICATION_ACTION = "show_send_notification_action"
         const val PREF_SERVICE_STATUS = "service_status"
         const val PREF_RUN_IN_BACKGROUND = "service_running"
+        const val DEFAULT_RUN_IN_BACKGROUND = true
         const val PREF_APP_VISIBLE = "app_visible"
         const val PREF_SYNC_IMAGES = "sync_images"
         const val PREF_IMAGES_WIFI_ONLY = "images_wifi_only"
+        const val DEFAULT_SHOW_SEND_NOTIFICATION_ACTION = true
 
         const val ACTION_SEND_TEXT = "com.clipsync.action.SEND_TEXT"
         const val ACTION_REFRESH_NOTIFICATION = "com.clipsync.action.REFRESH_NOTIFICATION"
         const val ACTION_APP_OPENED = "com.clipsync.action.APP_OPENED"
         const val ACTION_APP_CLOSED = "com.clipsync.action.APP_CLOSED"
+        const val ACTION_STOP = "com.clipsync.action.STOP"
         const val EXTRA_TEXT = "com.clipsync.extra.TEXT"
         const val EXTRA_SOURCE = "com.clipsync.extra.SOURCE"
         // Explicit "Send Clipboard" taps resend even if that text already went out.
@@ -56,6 +59,7 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
     private var currentRoomId: String = ""
     private var listenerRegistered = false
     private var foregroundActive = false
+    @Volatile private var stopping = false
     @Volatile private var lastImageHash: String = ""
     // Image reads and encryption are too heavy for the main thread.
     private val imageExecutor = Executors.newSingleThreadExecutor()
@@ -70,6 +74,29 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.i(TAG, "onStartCommand action=${intent?.action ?: "none"} startId=$startId")
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+        if (intent?.action == ACTION_STOP || !PrivacyConsent.isGranted(this)) {
+            PrivacyConsent.revoke(this)
+            stopping = true
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val paid = Account.isPaid(this)
+        val savedServerUrl = RelayAddress.effective(prefs, paid)
+        val serverUrl = if (savedServerUrl.isEmpty()) "" else runCatching { RelayAddress.normalize(savedServerUrl) }.getOrDefault(savedServerUrl)
+        if (serverUrl.isNotEmpty() && serverUrl != savedServerUrl) prefs.edit().putString("server_url", serverUrl).apply()
+        if (RelayAddress.isOfficial(serverUrl)) {
+            if (!paid) {
+                stopLocked()
+                return START_NOT_STICKY
+            }
+            // Gentle weekly check for the managed relay; offline keeps cached state.
+            Account.refresh(this) { stillPaid ->
+                if (!stillPaid && RelayAddress.isOfficial(currentServerUrl)) stopLocked()
+            }
+        }
 
         when (intent?.action) {
             ACTION_APP_OPENED -> {
@@ -87,7 +114,7 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
         // Handle notification refresh without touching WebSocket
         if (intent?.action == ACTION_REFRESH_NOTIFICATION) {
             Log.i(TAG, "Refreshing notification (action button toggled)")
-            val currentText = if (wsClient != null && currentServerUrl.isNotEmpty())
+            val currentText = if (wsClient?.isConnected() == true)
                 "Connected - syncing clipboard" else "ClipSync is running"
             setStatus(currentText)
             syncForegroundState(currentText)
@@ -95,7 +122,6 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
             return START_NOT_STICKY
         }
 
-        val serverUrl = prefs.getString("server_url", "") ?: ""
         val secretKey = prefs.getString("secret_key", "") ?: ""
         deviceName = prefs.getString("device_name", "Android Phone") ?: "Android Phone"
         val actionText = intent?.getStringExtra(EXTRA_TEXT)
@@ -118,11 +144,14 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
 
         val settingsChanged = serverUrl != currentServerUrl || roomId != currentRoomId || wsClient == null
         if (settingsChanged) {
-            Log.i(TAG, "Connecting with settingsChanged=$settingsChanged server=$serverUrl room=${roomId.take(8)}...")
+            Log.i(TAG, "Connecting to configured relay")
             wsClient?.disconnect()
             currentServerUrl = serverUrl
             currentRoomId = roomId
 
+            setStatus("Connecting to server...")
+            ClipState.update(ClipState.Connection.CONNECTING, "Connecting to relay")
+            syncForegroundState("Connecting to server...")
             wsClient = WsClient(
                 url = serverUrl,
                 roomId = roomId,
@@ -137,13 +166,13 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
                 onDisconnected = { reason ->
                     Log.w(TAG, "WebSocket disconnected: $reason")
                     setStatus("Disconnected - reconnecting...")
-                    ClipState.update(ClipState.Connection.DISCONNECTED, "Reconnecting...")
-                    syncForegroundState("Disconnected - reconnecting...")
+                    ClipState.update(ClipState.Connection.DISCONNECTED, reason)
+                    syncForegroundState(reason)
                 },
             )
             wsClient?.connect()
         } else {
-            Log.d(TAG, "Reusing existing WebSocket for server=$serverUrl room=${roomId.take(8)}...")
+            Log.d(TAG, "Reusing existing relay connection")
         }
 
         updateClipboardListener()
@@ -165,17 +194,12 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
             )
         }
 
-        if (settingsChanged) {
-            setStatus("Connecting to server...")
-            ClipState.update(ClipState.Connection.CONNECTING, serverUrl)
-            syncForegroundState("Connecting to server...")
-        }
-
-        Log.i(TAG, "Service started with server=$serverUrl")
+        Log.i(TAG, "Service started")
         return START_NOT_STICKY
     }
 
     private fun handleIncomingPayload(encryptedPayload: String) {
+        if (stopping || !PrivacyConsent.isGranted(this)) return
         Log.d(TAG, "Handling incoming encrypted payload (${encryptedPayload.length} chars)")
         val key = keyBytes ?: run {
             Log.w(TAG, "Incoming payload ignored: encryption key is not ready")
@@ -192,10 +216,11 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
         val senderDevice = decrypted.device
         val content = (decrypted as Clip.Text).content
 
-        Log.i(TAG, "Received from $senderDevice: ${content.take(30)}...")
+        Log.i(TAG, "Received text (${content.length} chars)")
         lastClipboardText = content
 
         mainHandler.post {
+            if (stopping || !PrivacyConsent.isGranted(this)) return@post
             if (listenerRegistered) {
                 clipboardManager.removePrimaryClipChangedListener(this)
                 listenerRegistered = false
@@ -207,7 +232,7 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
             ClipState.received(senderDevice, content)
             // Status is persisted, so it never carries clipboard content.
             setStatus("Received from $senderDevice")
-            syncForegroundState("From $senderDevice: ${content.take(25)}...")
+            syncForegroundState("Received clipboard text")
         }
     }
 
@@ -233,6 +258,7 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
         Log.i(TAG, "Received image from ${image.device}: $label, ${image.bytes.size} bytes")
 
         mainHandler.post {
+            if (stopping || !PrivacyConsent.isGranted(this)) return@post
             if (listenerRegistered) {
                 clipboardManager.removePrimaryClipChangedListener(this)
                 listenerRegistered = false
@@ -246,6 +272,7 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
     }
 
     override fun onPrimaryClipChanged() {
+        if (!PrivacyConsent.isGranted(this)) return
         Log.d(TAG, "Primary clipboard changed")
         val image = ClipImages.imageOf(this, clipboardManager.primaryClip)
         if (image != null) {
@@ -258,11 +285,13 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
     private fun sendClipboardImage(uri: Uri, source: String, oneShot: Boolean, force: Boolean = false) {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (ClipImages.isOwn(this, uri) || !prefs.getBoolean(PREF_SYNC_IMAGES, true)) {
+            ClipImages.deleteOutgoing(this, uri)
             if (oneShot) maybeStopIfIdle()
             return
         }
         if (prefs.getBoolean(PREF_IMAGES_WIFI_ONLY, true) && ClipImages.isMetered(this)) {
             Log.i(TAG, "Image from $source not sent: on mobile data with Wi-Fi only on")
+            ClipImages.deleteOutgoing(this, uri)
             setStatus("Image not sent (Wi-Fi only)")
             ClipState.update(detail = "Image not sent: Wi-Fi only is on")
             if (oneShot) maybeStopIfIdle()
@@ -270,50 +299,55 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
         }
         val key = keyBytes ?: run {
             Log.w(TAG, "Cannot send image from $source: encryption key is not ready")
+            ClipImages.deleteOutgoing(this, uri)
             if (oneShot) maybeStopIfIdle()
             return
         }
 
         imageExecutor.execute {
-            var bytes = ClipImages.read(this, uri)
-            var mime = contentResolver.getType(uri) ?: "image/png"
-            var resized = false
-            var payload: String? = null
-            var status = ""
-            if (bytes != null && bytes.size > ClipImages.MAX_IMAGE_BYTES) {
-                // Oversize: re-encode off the main thread instead of refusing.
-                val fit = ClipImages.shrink(this, uri, mime)
-                bytes = fit?.bytes
-                if (fit == null) {
-                    status = "Image too large to sync"
-                } else {
-                    mime = fit.mime
-                    resized = true
-                }
-            }
-            when {
-                bytes == null -> Log.w(TAG, "Could not read image from $source")
-                else -> {
-                    val hash = CryptoUtils.sha256Hex(bytes)
-                    if (hash == lastImageHash && !force) {
-                        Log.d(TAG, "Ignored duplicate image from $source")
+            try {
+                var bytes = ClipImages.read(this, uri)
+                var mime = ClipImages.resolveMime(this, uri, bytes)
+                var resized = false
+                var payload: String? = null
+                var status = ""
+                if (bytes != null && bytes.size > ClipImages.MAX_IMAGE_BYTES) {
+                    // Oversize: re-encode off the main thread instead of refusing.
+                    val fit = ClipImages.shrink(this, uri, mime)
+                    bytes = fit?.bytes
+                    if (fit == null) {
+                        status = "Image too large to sync"
                     } else {
-                        lastImageHash = hash
-                        val (width, height) = ClipImages.dimensions(bytes)
-                        payload = CryptoUtils.encryptImagePayload(deviceName, bytes, mime, width, height, key)
-                        status = if (resized) "Image resized to fit (${width}\u00d7${height})" else "Sent image ${width}\u00d7${height}"
+                        mime = fit.mime
+                        resized = true
                     }
                 }
-            }
-            mainHandler.post {
-                val ready = payload
-                if (ready != null) {
-                    deliver(ready, oneShot, source, status)
-                } else if (status.isNotEmpty()) {
-                    setStatus(status)
-                    ClipState.update(detail = status)
+                when {
+                    bytes == null -> Log.w(TAG, "Could not read image from $source")
+                    else -> {
+                        val hash = CryptoUtils.sha256Hex(bytes)
+                        if (hash == lastImageHash && !force) {
+                            Log.d(TAG, "Ignored duplicate image from $source")
+                        } else {
+                            lastImageHash = hash
+                            val (width, height) = ClipImages.dimensions(bytes)
+                            payload = CryptoUtils.encryptImagePayload(deviceName, bytes, mime, width, height, key)
+                            status = if (resized) "Image resized to fit (${width}\u00d7${height})" else "Sent image ${width}\u00d7${height}"
+                        }
+                    }
                 }
-                if (oneShot && ready == null) maybeStopIfIdle()
+                mainHandler.post {
+                    val ready = payload
+                    if (ready != null) {
+                        deliver(ready, oneShot, source, status)
+                    } else if (status.isNotEmpty()) {
+                        setStatus(status)
+                        ClipState.update(detail = status)
+                    }
+                    if (oneShot && ready == null) maybeStopIfIdle()
+                }
+            } finally {
+                ClipImages.deleteOutgoing(this, uri)
             }
         }
     }
@@ -413,10 +447,12 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
             .setSmallIcon(R.drawable.ic_stat_clipsync)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
 
         val showSendAction = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(PREF_SHOW_SEND_NOTIFICATION_ACTION, false)
+            .getBoolean(PREF_SHOW_SEND_NOTIFICATION_ACTION, DEFAULT_SHOW_SEND_NOTIFICATION_ACTION)
         if (showSendAction) {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText("$text\nExpand this notification to send your clipboard."))
             val sendIntent = Intent(this, SendClipboardActivity::class.java)
             val sendPendingIntent = PendingIntent.getActivity(
                 this,
@@ -430,6 +466,11 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
                 sendPendingIntent
             )
         }
+
+        val stopIntent = Intent(this, ClipSyncService::class.java).apply { action = ACTION_STOP }
+        builder.addAction(0, getString(R.string.stop_sync), PendingIntent.getService(
+            this, 2, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        ))
 
         return builder.build()
     }
@@ -452,6 +493,7 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
     }
 
     private fun syncForegroundState(text: String) {
+        if (stopping) return
         if (shouldShowNotification()) {
             startForeground(NOTIFICATION_ID, buildNotification(text))
             foregroundActive = true
@@ -486,14 +528,14 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
 
     private fun shouldKeepRunning(prefs: android.content.SharedPreferences): Boolean {
         return prefs.getBoolean(PREF_APP_VISIBLE, false) ||
-            prefs.getBoolean(PREF_RUN_IN_BACKGROUND, false) ||
-            prefs.getBoolean(PREF_SHOW_SEND_NOTIFICATION_ACTION, false)
+            prefs.getBoolean(PREF_RUN_IN_BACKGROUND, DEFAULT_RUN_IN_BACKGROUND) ||
+            prefs.getBoolean(PREF_SHOW_SEND_NOTIFICATION_ACTION, DEFAULT_SHOW_SEND_NOTIFICATION_ACTION)
     }
 
     private fun shouldShowNotification(): Boolean {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getBoolean(PREF_RUN_IN_BACKGROUND, false) ||
-            prefs.getBoolean(PREF_SHOW_SEND_NOTIFICATION_ACTION, false)
+        return prefs.getBoolean(PREF_RUN_IN_BACKGROUND, DEFAULT_RUN_IN_BACKGROUND) ||
+            prefs.getBoolean(PREF_SHOW_SEND_NOTIFICATION_ACTION, DEFAULT_SHOW_SEND_NOTIFICATION_ACTION)
     }
 
     private fun maybeStopIfIdle() {
@@ -507,7 +549,33 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
         }, 700)
     }
 
+    /** Sync is not unlocked on this account (never paid, refunded, or signed out). */
+    private fun stopLocked() {
+        Log.i(TAG, "Stopping: ClipSync is not unlocked on this account")
+        stopping = true
+        wsClient?.disconnect()
+        ClipState.update(ClipState.Connection.IDLE, "")
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        foregroundActive = false
+        stopSelf()
+    }
+
+    // Android 15+ gives dataSync services six hours in the background.
+    // Stop immediately; reconnecting here would bypass the platform limit.
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopping = true
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(PREF_RUN_IN_BACKGROUND, false)
+            .putBoolean(PREF_SHOW_SEND_NOTIFICATION_ACTION, false)
+            .apply()
+        wsClient?.disconnect()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        foregroundActive = false
+        stopSelf()
+    }
+
     override fun onDestroy() {
+        stopping = true
         Log.i(TAG, "Service destroyed")
         if (listenerRegistered) {
             clipboardManager.removePrimaryClipChangedListener(this)
@@ -515,6 +583,7 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
         }
         wsClient?.disconnect()
         imageExecutor.shutdownNow()
+        ClipImages.clearOutgoing(this)
         cancelNotification()
 
         ClipState.update(ClipState.Connection.IDLE, "")
