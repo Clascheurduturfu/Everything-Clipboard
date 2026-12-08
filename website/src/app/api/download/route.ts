@@ -12,7 +12,7 @@ export const maxDuration = 60;
 
 // Bumped on every fix so a deployed build can be identified from the response
 // headers (X-ClipSync-Download-Version) without guessing.
-const ROUTE_VERSION = "2.0";
+const ROUTE_VERSION = "2.3";
 
 type DownloadTarget = {
   filename: string;
@@ -32,11 +32,29 @@ const downloads: Record<string, DownloadTarget> = {
     blobPath: "downloads/clipsync-windows.zip",
     mirrorUrl: `${ESIEE_MIRROR}/ClipSync.zip`,
   },
+  "windows-msix": {
+    filename: "EverythingClipboard-windows.msix",
+    contentType: "application/msix",
+    blobPath: "downloads/everything-clipboard-windows.msix",
+    mirrorUrl: `${ESIEE_MIRROR}/EverythingClipboard.msix`,
+  },
   macos: {
     filename: "ClipSync-macos.dmg",
     contentType: "application/x-apple-diskimage",
     blobPath: "downloads/clipsync-macos.dmg",
     mirrorUrl: `${ESIEE_MIRROR}/ClipSync.dmg`,
+  },
+  linux: {
+    filename: "ClipSync-linux.tar.gz",
+    contentType: "application/gzip",
+    blobPath: "downloads/clipsync-linux.tar.gz",
+    mirrorUrl: `${ESIEE_MIRROR}/ClipSync-linux.tar.gz`,
+  },
+  "linux-deb": {
+    filename: "ClipSync-linux.deb",
+    contentType: "application/vnd.debian.binary-package",
+    blobPath: "downloads/clipsync-linux.deb",
+    mirrorUrl: `${ESIEE_MIRROR}/ClipSync-linux.deb`,
   },
   android: {
     filename: "ClipSync-android.apk",
@@ -140,9 +158,9 @@ async function handle(request: NextRequest, bodyWanted: boolean) {
     return NextResponse.json({ error: "Unknown download platform" }, { status: 400 });
   }
 
-  const user = await getSessionUser(request);
+  const user = await getSessionUser(request, { checkRevoked: true });
   if (!user) {
-    return NextResponse.json({ error: "Sign in to download ClipSync" }, { status: 401 });
+    return NextResponse.json({ error: "Sign in to download the apps" }, { status: 401 });
   }
 
   const account = await getAccountProfile(user.uid);
