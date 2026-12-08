@@ -292,6 +292,9 @@ class MainActivity : Activity() {
         ivAccountPlaceholder = findViewById(R.id.ivAccountPlaceholder)
         accountDot = findViewById(R.id.accountDot)
         findViewById<View>(R.id.btnAccount).setOnClickListener { showAccountDialog() }
+        findViewById<Button>(R.id.btnCardSignIn).setOnClickListener { triggerSignIn(it as Button) }
+        findViewById<Button>(R.id.btnCardBuy).setOnClickListener { triggerBuy() }
+        findViewById<Button>(R.id.btnCardRestore).setOnClickListener { triggerRestore() }
 
         billing = PlayBilling(this, object : PlayBilling.Listener {
             override fun onPrice(formattedPrice: String?) {
@@ -312,6 +315,29 @@ class MainActivity : Activity() {
         }).also { it.start() }
     }
 
+    private fun triggerSignIn(button: Button) {
+        button.isEnabled = false
+        Account.signIn(this) { error ->
+            button.isEnabled = true
+            if (error != null) Toast.makeText(this, error, Toast.LENGTH_LONG).show()
+            billing?.restore(userInitiated = false)
+            onPaidStateChanged()
+        }
+    }
+
+    private fun triggerBuy() {
+        billing?.launch()?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+    }
+
+    private fun triggerRestore() {
+        Toast.makeText(this, "Checking your purchase…", Toast.LENGTH_SHORT).show()
+        billing?.restore(userInitiated = true)
+        Account.refresh(this, force = true) { paid ->
+            if (!paid) Toast.makeText(this, "No purchase found on this account yet.", Toast.LENGTH_SHORT).show()
+            onPaidStateChanged()
+        }
+    }
+
     private fun showAccountDialog() {
         accountDialog?.takeIf { it.isShowing }?.let {
             renderAccountDialog(it)
@@ -323,26 +349,9 @@ class MainActivity : Activity() {
         dialog.setOnDismissListener { if (accountDialog === dialog) accountDialog = null }
         accountDialog = dialog
 
-        view.findViewById<Button>(R.id.btnSignIn).setOnClickListener { button ->
-            button.isEnabled = false
-            Account.signIn(this) { error ->
-                button.isEnabled = true
-                if (error != null) Toast.makeText(this, error, Toast.LENGTH_LONG).show()
-                billing?.restore(userInitiated = false)
-                onPaidStateChanged()
-            }
-        }
-        view.findViewById<Button>(R.id.btnBuy).setOnClickListener {
-            billing?.launch()?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
-        }
-        view.findViewById<Button>(R.id.btnRestore).setOnClickListener {
-            Toast.makeText(this, "Checking your purchase…", Toast.LENGTH_SHORT).show()
-            billing?.restore(userInitiated = true)
-            Account.refresh(this, force = true) { paid ->
-                if (!paid) Toast.makeText(this, "No purchase found on this account yet.", Toast.LENGTH_SHORT).show()
-                onPaidStateChanged()
-            }
-        }
+        view.findViewById<Button>(R.id.btnSignIn).setOnClickListener { triggerSignIn(it as Button) }
+        view.findViewById<Button>(R.id.btnBuy).setOnClickListener { triggerBuy() }
+        view.findViewById<Button>(R.id.btnRestore).setOnClickListener { triggerRestore() }
         view.findViewById<Button>(R.id.btnSignOut).setOnClickListener {
             Account.signOut(this)
             onPaidStateChanged()
@@ -393,12 +402,35 @@ class MainActivity : Activity() {
     private fun renderAccount() {
         val signedIn = Account.isSignedIn(this)
         val paid = Account.isPaid(this)
+        val who = Account.email(this) ?: "Signed in"
+        val buyLabel = playPrice?.let { getString(R.string.unlock_clipsync_price, it) }
+            ?: getString(R.string.unlock_clipsync)
+
         ivAccountPlaceholder.visibility = if (signedIn) View.GONE else View.VISIBLE
         accountDot.visibility = if (signedIn) View.VISIBLE else View.GONE
         if (signedIn) {
             val dotColor = if (paid) R.color.cs_status_green else R.color.cs_accent_blue
             accountDot.backgroundTintList = ColorStateList.valueOf(getColor(dotColor))
         }
+
+        val unlockCard = findViewById<View>(R.id.unlockCard)
+        unlockCard.visibility = if (paid) View.GONE else View.VISIBLE
+        if (!paid) {
+            findViewById<TextView>(R.id.tvUnlockTitle).text = getString(
+                if (signedIn) R.string.unlock_card_title_signed_in else R.string.unlock_card_title
+            )
+            findViewById<TextView>(R.id.tvUnlockSubtitle).text = if (signedIn) {
+                getString(R.string.unlock_card_signed_in_hint, who)
+            } else {
+                getString(R.string.paywall_pitch_short)
+            }
+            findViewById<View>(R.id.btnCardSignIn).visibility = if (signedIn) View.GONE else View.VISIBLE
+            val cardBuy = findViewById<Button>(R.id.btnCardBuy)
+            cardBuy.text = buyLabel
+            cardBuy.visibility = if (signedIn) View.VISIBLE else View.GONE
+            findViewById<View>(R.id.btnCardRestore).visibility = if (signedIn) View.VISIBLE else View.GONE
+        }
+
         accountDialog?.takeIf { it.isShowing }?.let { renderAccountDialog(it) }
     }
 
@@ -407,18 +439,35 @@ class MainActivity : Activity() {
         val signedIn = Account.isSignedIn(this)
         val paid = Account.isPaid(this)
         val who = Account.email(this) ?: "Signed in"
-        view.findViewById<TextView>(R.id.tvDialogAccountStatus)?.text = when {
-            !signedIn -> getString(R.string.account_signed_out)
-            paid -> getString(R.string.account_paid, who)
-            else -> getString(R.string.account_unpaid, who)
+
+        view.findViewById<View>(R.id.ivDialogPlaceholder)?.visibility = if (signedIn) View.GONE else View.VISIBLE
+        val dot = view.findViewById<View>(R.id.dialogAccountDot)
+        dot?.visibility = if (signedIn) View.VISIBLE else View.GONE
+        if (signedIn) {
+            dot?.backgroundTintList = ColorStateList.valueOf(
+                getColor(if (paid) R.color.cs_status_green else R.color.cs_accent_blue)
+            )
         }
+
+        view.findViewById<TextView>(R.id.tvDialogAccountEmail)?.text =
+            if (signedIn) who else getString(R.string.account_signed_out_title)
+        val badge = view.findViewById<TextView>(R.id.tvDialogAccountBadge)
+        badge?.text = when {
+            !signedIn -> getString(R.string.account_signed_out_badge)
+            paid -> getString(R.string.account_paid_badge)
+            else -> getString(R.string.account_unpaid_badge)
+        }
+        badge?.setTextColor(getColor(if (paid) R.color.cs_status_green else R.color.cs_text_secondary))
+
+        val pitch = view.findViewById<TextView>(R.id.tvDialogPaywallPitch)
+        pitch?.text = getString(if (paid) R.string.paywall_pitch_paid else R.string.paywall_pitch_short)
+
         val buy = view.findViewById<Button>(R.id.btnBuy)
         buy?.text = playPrice?.let { getString(R.string.unlock_clipsync_price, it) } ?: getString(R.string.unlock_clipsync)
-        view.findViewById<View>(R.id.tvDialogPaywallPitch)?.visibility = if (paid) View.GONE else View.VISIBLE
         view.findViewById<View>(R.id.btnSignIn)?.visibility = if (signedIn) View.GONE else View.VISIBLE
         buy?.visibility = if (signedIn && !paid) View.VISIBLE else View.GONE
+        view.findViewById<View>(R.id.dialogSignedInActions)?.visibility = if (signedIn) View.VISIBLE else View.GONE
         view.findViewById<View>(R.id.btnRestore)?.visibility = if (signedIn && !paid) View.VISIBLE else View.GONE
-        view.findViewById<View>(R.id.btnSignOut)?.visibility = if (signedIn) View.VISIBLE else View.GONE
         view.findViewById<View>(R.id.btnDeleteAccount)?.visibility = if (signedIn) View.VISIBLE else View.GONE
     }
 

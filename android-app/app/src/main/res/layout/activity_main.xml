@@ -136,6 +136,55 @@
             </LinearLayout>
         </LinearLayout>
 
+        <!-- Unlock / Sign-in Card (hidden once ClipSync Lifetime is active) -->
+        <LinearLayout
+            android:id="@+id/unlockCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:background="@drawable/panel_bg"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvUnlockTitle"
+                style="@style/ClipSync.CardTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/unlock_card_title" />
+
+            <TextView
+                android:id="@+id/tvUnlockSubtitle"
+                style="@style/ClipSync.Hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:lineSpacingExtra="2dp"
+                android:text="@string/paywall_pitch_short"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnCardSignIn"
+                style="@style/ClipSync.Button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/sign_in_google" />
+
+            <Button
+                android:id="@+id/btnCardBuy"
+                style="@style/ClipSync.Button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/unlock_clipsync" />
+
+            <Button
+                android:id="@+id/btnCardRestore"
+                style="@style/ClipSync.Button.Secondary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/restore_purchase" />
+        </LinearLayout>
+
         <!-- Connection -->
         <LinearLayout
             android:id="@+id/connectionCard"

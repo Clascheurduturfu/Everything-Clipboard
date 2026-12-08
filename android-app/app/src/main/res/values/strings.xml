@@ -52,19 +52,25 @@
     <string name="account">Account</string>
     <string name="account_button_description">Account and privacy</string>
     <string name="status_locked">Managed relay locked</string>
-    <string name="paywall_pitch">Optional one-time purchase, no subscription. Unlocks the managed relay and downloads for Windows, macOS, Linux and iOS using the same Google account on everything-clipboard.com. Self-hosted custom servers work free without an account.</string>
+    <string name="unlock_card_title">ClipSync Lifetime</string>
+    <string name="unlock_card_title_signed_in">Unlock hosted relay</string>
+    <string name="paywall_pitch_short">Use your own custom relay for free, or unlock once (no subscription) to use our hosted relay across Android, desktop, and iOS.</string>
+    <string name="paywall_pitch_paid">Hosted relay unlocked across Android, desktop, and iOS under this Google account.</string>
+    <string name="unlock_card_signed_in_hint">Signed in as %1$s. One-time purchase unlocks the hosted relay on every device under this account.</string>
     <string name="sign_in_google">Sign in with Google</string>
     <string name="unlock_clipsync">Unlock ClipSync</string>
     <string name="unlock_clipsync_price">Unlock ClipSync · %1$s</string>
     <string name="restore_purchase">Restore purchase</string>
+    <string name="restore_short">Restore</string>
     <string name="sign_out">Sign out</string>
     <string name="delete_account">Delete account</string>
-    <string name="account_signed_out">Not signed in. Explore the app or connect a custom server for free, or sign in to unlock the managed relay.</string>
-    <string name="account_unpaid">%1$s
-Free custom-server mode active. Unlock ClipSync Lifetime for the managed relay.</string>
-    <string name="account_paid">%1$s
-ClipSync Lifetime ✓ (managed relay unlocked)</string>
-    <string name="official_relay_locked">Unlock ClipSync Lifetime in the top-right account menu to use the managed relay, or enter your own custom server URL.</string>
+    <string name="account_signed_out_title">Not signed in</string>
+    <string name="account_signed_out_badge">Custom server mode · Free</string>
+    <string name="account_unpaid_badge">Free tier · Hosted relay locked</string>
+    <string name="account_paid_badge">ClipSync Lifetime ✓</string>
+    <string name="data_and_privacy_title">Data &amp; privacy</string>
+    <string name="data_and_privacy_hint">Review the policy, withdraw sync consent, or erase local settings.</string>
+    <string name="official_relay_locked">Unlock ClipSync Lifetime to use the hosted relay, or enter your own custom server URL.</string>
     <string name="other_devices">Desktop &amp; iOS apps</string>
     <string name="other_devices_hint">Get Everything Clipboard for Windows, macOS, Linux and iOS at everything-clipboard.com.</string>
     <string name="download_other_apps">Download desktop &amp; iOS apps</string>
