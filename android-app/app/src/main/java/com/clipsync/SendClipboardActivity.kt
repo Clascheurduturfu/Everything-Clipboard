@@ -14,7 +14,7 @@ class SendClipboardActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (!PrivacyConsent.isGranted(this) || !Account.isPaid(this)) {
+        if (!PrivacyConsent.isGranted(this) || !ClipSyncSender.hasUsableSettings(this)) {
             startActivity(Intent(this, MainActivity::class.java))
             finishAndRemoveTask()
             return

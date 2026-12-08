@@ -6,8 +6,20 @@ object RelayAddress {
     const val DEFAULT = "wss://serv.everything-clipboard.com"
     const val PREF_CUSTOM_SERVER = "custom_server_url"
 
-    fun effective(prefs: android.content.SharedPreferences): String =
-        if (prefs.getBoolean(PREF_CUSTOM_SERVER, false)) prefs.getString("server_url", DEFAULT) ?: DEFAULT else DEFAULT
+    fun isOfficial(value: String): Boolean {
+        val host = runCatching { URI(value.trim()).host }.getOrNull() ?: return false
+        return host.equals("serv.everything-clipboard.com", true) ||
+            host.equals("serv.everything-clipboard.online", true)
+    }
+
+    fun effective(prefs: android.content.SharedPreferences, paid: Boolean = true): String {
+        val raw = prefs.getString("server_url", "")?.trim().orEmpty()
+        val normalized = if (raw.isEmpty()) "" else runCatching { normalize(raw) }.getOrDefault(raw)
+        if (!paid) {
+            return if (normalized.isNotEmpty() && !isOfficial(normalized)) normalized else ""
+        }
+        return if (prefs.getBoolean(PREF_CUSTOM_SERVER, false)) normalized else DEFAULT
+    }
 
     fun normalize(value: String): String {
         val uri = URI(value.trim())

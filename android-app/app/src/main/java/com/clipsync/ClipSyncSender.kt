@@ -11,7 +11,8 @@ import android.widget.Toast
 object ClipSyncSender {
     fun hasUsableSettings(context: Context): Boolean {
         val prefs = context.getSharedPreferences(ClipSyncService.PREFS_NAME, Context.MODE_PRIVATE)
-        return !prefs.getString("secret_key", "").isNullOrBlank()
+        val serverUrl = RelayAddress.effective(prefs, Account.isPaid(context))
+        return serverUrl.isNotEmpty() && !prefs.getString("secret_key", "").isNullOrBlank()
     }
 
     fun needsPersistentNotification(context: Context): Boolean {

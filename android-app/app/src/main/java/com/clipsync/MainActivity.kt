@@ -90,21 +90,22 @@ class MainActivity : Activity() {
         // Load saved prefs
         val prefs = getSharedPreferences("clipsync_prefs", Context.MODE_PRIVATE)
         editDeviceName.setText(prefs.getString("device_name", "Android Phone"))
-        val savedUrl = prefs.getString("server_url", RelayAddress.DEFAULT) ?: RelayAddress.DEFAULT
-        val normalizedUrl = runCatching { RelayAddress.normalize(savedUrl) }.getOrDefault(savedUrl)
-        if (normalizedUrl != savedUrl) {
-            prefs.edit().putString("server_url", normalizedUrl).apply()
-            Toast.makeText(this, "Relay address corrected to serv.everything-clipboard.com", Toast.LENGTH_LONG).show()
-        }
-        editServerUrl.setText(normalizedUrl)
         editSecretKey.setText(prefs.getString("secret_key", ""))
         switchCustomServer = findViewById(R.id.switchCustomServer)
-        switchCustomServer.isChecked = prefs.getBoolean(RelayAddress.PREF_CUSTOM_SERVER, false)
-        updateServerVisibility()
+        refreshServerControls()
         switchCustomServer.setOnCheckedChangeListener { _, checked ->
+            if (refreshingPrivacyControls) return@setOnCheckedChangeListener
+            if (!Account.isPaid(this)) {
+                refreshingPrivacyControls = true
+                switchCustomServer.isChecked = true
+                refreshingPrivacyControls = false
+                updateServerVisibility()
+                Toast.makeText(this, R.string.official_relay_locked, Toast.LENGTH_LONG).show()
+                return@setOnCheckedChangeListener
+            }
             prefs.edit().putBoolean(RelayAddress.PREF_CUSTOM_SERVER, checked).apply()
             updateServerVisibility()
-            if (PrivacyConsent.isGranted(this) && !prefs.getString("secret_key", "").isNullOrBlank()) {
+            if (PrivacyConsent.isGranted(this) && hasUsableSettings()) {
                 startClipSyncServiceWithPermissionPrompt(ClipSyncService.ACTION_APP_OPENED)
             }
         }
@@ -157,27 +158,48 @@ class MainActivity : Activity() {
         switchService.isChecked = prefs.getBoolean(ClipSyncService.PREF_RUN_IN_BACKGROUND, false)
 
         findViewById<Button>(R.id.btnSave).setOnClickListener {
-            val url = try {
-                RelayAddress.normalize(if (switchCustomServer.isChecked) editServerUrl.text.toString() else RelayAddress.DEFAULT)
-            } catch (_: Exception) {
-                editServerUrl.error = "Use a valid ws:// or wss:// server address."
-                return@setOnClickListener
+            val paid = Account.isPaid(this)
+            val useCustomServer = !paid || switchCustomServer.isChecked
+            val url = if (useCustomServer) {
+                val raw = editServerUrl.text.toString().trim()
+                if (raw.isEmpty()) {
+                    editServerUrl.error = if (paid) "Use a valid ws:// or wss:// server address."
+                    else getString(R.string.official_relay_locked)
+                    return@setOnClickListener
+                }
+                val parsed = try {
+                    RelayAddress.normalize(raw)
+                } catch (_: Exception) {
+                    editServerUrl.error = "Use a valid ws:// or wss:// server address."
+                    return@setOnClickListener
+                }
+                if (!paid && RelayAddress.isOfficial(parsed)) {
+                    editServerUrl.error = getString(R.string.official_relay_locked)
+                    return@setOnClickListener
+                }
+                parsed
+            } else {
+                RelayAddress.DEFAULT
             }
             val key = editSecretKey.text.toString().trim()
             val name = editDeviceName.text.toString().trim()
 
-            if (url.isEmpty() || key.isEmpty()) {
-                Toast.makeText(this, "Server URL and Secret Key are required!", Toast.LENGTH_SHORT).show()
+            if (key.isEmpty()) {
+                Toast.makeText(this, "Secret Key is required!", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
 
-            prefs.edit()
+            val editor = prefs.edit()
                 .putString("device_name", name)
-                .putString("server_url", if (switchCustomServer.isChecked) url else editServerUrl.text.toString().trim())
                 .putString("secret_key", key)
-                .apply()
-
-            if (switchCustomServer.isChecked) editServerUrl.setText(url)
+            if (useCustomServer) {
+                editor.putString("server_url", url)
+                editor.putBoolean(RelayAddress.PREF_CUSTOM_SERVER, true)
+                editServerUrl.setText(url)
+            } else {
+                editor.putBoolean(RelayAddress.PREF_CUSTOM_SERVER, false)
+            }
+            editor.apply()
 
             Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show()
             startClipSyncServiceWithPermissionPrompt(ClipSyncService.ACTION_APP_OPENED)
@@ -186,6 +208,12 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.btnSendClipboard).setOnClickListener { sendClipboardNow() }
         findViewById<Button>(R.id.btnSendImage).setOnClickListener { pickAndSendImage() }
         findViewById<Button>(R.id.btnCopyLast).setOnClickListener { copyLastReceived() }
+        findViewById<Button>(R.id.btnOpenWebsite).setOnClickListener {
+            openExternalUrl("${BuildConfig.API_BASE_URL}/")
+        }
+        findViewById<Button>(R.id.btnDownloadApps).setOnClickListener {
+            openExternalUrl("${BuildConfig.API_BASE_URL}/account")
+        }
         findViewById<Button>(R.id.btnPrivacy).setOnClickListener {
             returningFromPrivacy = true
             startActivity(Intent(this, PrivacyActivity::class.java))
@@ -229,22 +257,20 @@ class MainActivity : Activity() {
             returningFromPrivacy = false
             val prefs = getSharedPreferences("clipsync_prefs", MODE_PRIVATE)
             editDeviceName.setText(prefs.getString("device_name", "Android Phone"))
-            editServerUrl.setText(prefs.getString("server_url", ""))
             editSecretKey.setText(prefs.getString("secret_key", ""))
-            switchCustomServer.isChecked = prefs.getBoolean(RelayAddress.PREF_CUSTOM_SERVER, false)
-            updateServerVisibility()
+            refreshServerControls()
         }
         val saved = getSharedPreferences("clipsync_prefs", MODE_PRIVATE)
         refreshingPrivacyControls = true
         switchService.isChecked = PrivacyConsent.isGranted(this) && saved.getBoolean(ClipSyncService.PREF_RUN_IN_BACKGROUND, false)
         switchSendNotificationAction.isChecked = PrivacyConsent.isGranted(this) && saved.getBoolean(ClipSyncService.PREF_SHOW_SEND_NOTIFICATION_ACTION, false)
         refreshingPrivacyControls = false
-        if (Account.isPaid(this) && hasUsableSettings() && PrivacyConsent.isGranted(this)) {
+        if (hasUsableSettings() && ClipSyncSender.hasUsableSettings(this) && PrivacyConsent.isGranted(this)) {
             startClipSyncServiceWithPermissionPrompt(ClipSyncService.ACTION_APP_OPENED)
         }
         renderAccount()
         render()
-        // At most once a day; offline keeps the cached answer.
+        // Gentle weekly re-check; offline keeps the cached answer.
         Account.refresh(this) { onPaidStateChanged() }
     }
 
@@ -312,11 +338,12 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Shows sync only when paid; starts or stops the service to match. */
+    /** Updates server controls when entitlement changes; custom-server sessions keep running. */
     private fun onPaidStateChanged() {
+        refreshServerControls()
         renderAccount()
-        if (Account.isPaid(this)) {
-            if (hasUsableSettings() && PrivacyConsent.isGranted(this)) {
+        if (ClipSyncSender.hasUsableSettings(this)) {
+            if (PrivacyConsent.isGranted(this)) {
                 startClipSyncServiceWithPermissionPrompt(ClipSyncService.ACTION_APP_OPENED)
             }
         } else {
@@ -341,10 +368,6 @@ class MainActivity : Activity() {
         buy.visibility = if (signedIn && !paid) View.VISIBLE else View.GONE
         findViewById<View>(R.id.btnRestore).visibility = if (signedIn && !paid) View.VISIBLE else View.GONE
         findViewById<View>(R.id.accountActions).visibility = if (signedIn) View.VISIBLE else View.GONE
-        val syncVisibility = if (paid) View.VISIBLE else View.GONE
-        for (id in intArrayOf(R.id.connectionCard, R.id.clipboardCard, R.id.behaviourCard)) {
-            findViewById<View>(id).visibility = syncVisibility
-        }
     }
 
     override fun onPause() {
@@ -364,8 +387,6 @@ class MainActivity : Activity() {
 
     private fun render() {
         val (title, color, animate) = when {
-            !Account.isPaid(this) ->
-                Triple(getString(R.string.status_locked), R.color.cs_text_secondary, false)
             !hasUsableSettings() ->
                 Triple(getString(R.string.status_not_configured), R.color.cs_text_secondary, false)
             ClipState.connection == ClipState.Connection.CONNECTED ->
@@ -378,8 +399,11 @@ class MainActivity : Activity() {
         }
         tvStatusTitle.text = title
         tvStatus.text = when {
-            !Account.isPaid(this) -> "Sign in and unlock ClipSync to start syncing."
-            !hasUsableSettings() -> "Enter your server URL and secret key below."
+            !hasUsableSettings() -> if (Account.isPaid(this)) {
+                "Enter your secret key below."
+            } else {
+                "Enter a custom server URL and secret key, or unlock ClipSync Lifetime."
+            }
             ClipState.detail.isNotEmpty() -> ClipState.detail
             else -> "Syncs while the app is open" +
                 if (switchService.isChecked) " and in the background." else "."
@@ -525,7 +549,8 @@ class MainActivity : Activity() {
     }
 
     private fun startClipSyncServiceWithPermissionPrompt(action: String? = null) {
-        if (!Account.isPaid(this)) return
+        val prefs = getSharedPreferences("clipsync_prefs", MODE_PRIVATE)
+        if (RelayAddress.effective(prefs, Account.isPaid(this)).isEmpty()) return
         if (!PrivacyConsent.isGranted(this)) {
             withClipboardConsent { startClipSyncServiceWithPermissionPrompt(action) }
             return
@@ -549,7 +574,8 @@ class MainActivity : Activity() {
     }
 
     private fun startClipSyncService(action: String? = null) {
-        if (!PrivacyConsent.isGranted(this) || !Account.isPaid(this)) return
+        val prefs = getSharedPreferences("clipsync_prefs", MODE_PRIVATE)
+        if (!PrivacyConsent.isGranted(this) || RelayAddress.effective(prefs, Account.isPaid(this)).isEmpty()) return
         val intent = Intent(this, ClipSyncService::class.java).apply {
             if (action != null) this.action = action
         }
@@ -612,14 +638,42 @@ class MainActivity : Activity() {
     }
 
     private fun hasUsableSettings(): Boolean {
-        return (!switchCustomServer.isChecked || editServerUrl.text.toString().trim().isNotEmpty()) &&
+        val paid = Account.isPaid(this)
+        val useCustomServer = !paid || switchCustomServer.isChecked
+        val urlText = editServerUrl.text.toString().trim()
+        return (!useCustomServer || (urlText.isNotEmpty() && (paid || !RelayAddress.isOfficial(urlText)))) &&
             editSecretKey.text.toString().trim().isNotEmpty()
     }
 
+    private fun refreshServerControls() {
+        val prefs = getSharedPreferences("clipsync_prefs", MODE_PRIVATE)
+        val paid = Account.isPaid(this)
+        val savedUrl = prefs.getString("server_url", "")?.trim().orEmpty()
+        val normalizedUrl = if (savedUrl.isEmpty()) "" else runCatching { RelayAddress.normalize(savedUrl) }.getOrDefault(savedUrl)
+        if (normalizedUrl.isNotEmpty() && normalizedUrl != savedUrl && !RelayAddress.isOfficial(normalizedUrl)) {
+            prefs.edit().putString("server_url", normalizedUrl).apply()
+        }
+        editServerUrl.setText(if (RelayAddress.isOfficial(normalizedUrl)) "" else normalizedUrl)
+        refreshingPrivacyControls = true
+        switchCustomServer.isChecked = if (!paid) true else prefs.getBoolean(RelayAddress.PREF_CUSTOM_SERVER, false)
+        switchCustomServer.isEnabled = paid
+        refreshingPrivacyControls = false
+        updateServerVisibility()
+    }
+
     private fun updateServerVisibility() {
-        val visibility = if (switchCustomServer.isChecked) View.VISIBLE else View.GONE
+        val visible = !Account.isPaid(this) || switchCustomServer.isChecked
+        val visibility = if (visible) View.VISIBLE else View.GONE
         editServerUrl.visibility = visibility
         findViewById<View>(R.id.labelServerUrl).visibility = visibility
+    }
+
+    private fun openExternalUrl(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "No browser app found to open $url", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun needsPersistentNotification(): Boolean = ClipSyncSender.needsPersistentNotification(this)

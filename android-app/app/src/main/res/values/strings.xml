@@ -17,7 +17,7 @@
     <string name="device_name">Device name</string>
     <string name="device_name_hint">My phone</string>
     <string name="server_url">Server URL</string>
-    <string name="server_url_hint">wss://serv.everything-clipboard.com</string>
+    <string name="server_url_hint">wss://your-server.example</string>
     <string name="secret_key">Secret key</string>
     <string name="secret_key_hint">Shared secret</string>
     <string name="save_and_connect">Save &amp; Connect</string>
@@ -34,7 +34,7 @@
     <string name="show_send_button">Send from notification</string>
     <string name="show_send_button_hint">Expand the ClipSync notification to see Send Clipboard. Keeps a background connection while enabled.</string>
     <string name="custom_server_url">Custom server URL</string>
-    <string name="custom_server_hint">Turn off to use the default ClipSync relay. Your custom address is kept for later.</string>
+    <string name="custom_server_hint">Use your own custom relay server for free. Unlock ClipSync Lifetime to turn this off and use the managed relay.</string>
     <string name="show_key">Show secret key</string>
     <string name="hide_key">Hide secret key</string>
     <string name="generate_key">Generate key</string>
@@ -50,19 +50,24 @@
     <string name="image_sync_disabled">Enable Sync images in ClipSync settings first</string>
     <string name="image_wifi_only_blocked">Image not sent: Wi-Fi only is on</string>
     <string name="quick_settings_tile_label">Send ClipSync</string>
-    <string name="account">Account</string>
-    <string name="status_locked">Sync locked</string>
-    <string name="paywall_pitch">One-time purchase, no subscription. Unlocks syncing on this phone and works with the same Google account on the ClipSync website and desktop apps.</string>
+    <string name="account">Account (optional)</string>
+    <string name="status_locked">Managed relay locked</string>
+    <string name="paywall_pitch">Optional one-time purchase, no subscription. Unlocks the managed relay and downloads for Windows, macOS, Linux and iOS using the same Google account on everything-clipboard.com. Self-hosted custom servers work free without an account.</string>
     <string name="sign_in_google">Sign in with Google</string>
     <string name="unlock_clipsync">Unlock ClipSync</string>
     <string name="unlock_clipsync_price">Unlock ClipSync · %1$s</string>
     <string name="restore_purchase">Restore purchase</string>
     <string name="sign_out">Sign out</string>
     <string name="delete_account">Delete account</string>
-    <string name="account_signed_out">Sign in to unlock clipboard sync.</string>
+    <string name="account_signed_out">Not signed in. Explore the app or connect a custom server for free, or sign in to unlock the managed relay.</string>
     <string name="account_unpaid">%1$s
-ClipSync is not unlocked on this account yet.</string>
+Free custom-server mode active. Unlock ClipSync Lifetime for the managed relay.</string>
     <string name="account_paid">%1$s
-ClipSync Lifetime ✓</string>
+ClipSync Lifetime ✓ (managed relay unlocked)</string>
+    <string name="official_relay_locked">Unlock ClipSync Lifetime to use the managed relay, or enter your own custom server URL.</string>
+    <string name="other_devices">Website &amp; other apps</string>
+    <string name="other_devices_hint">Get Everything Clipboard for Windows, macOS, Linux and iOS, or sync your lifetime unlock across every device.</string>
+    <string name="open_website">Open everything-clipboard.com</string>
+    <string name="download_other_apps">Download desktop &amp; iOS apps</string>
     <string name="app_version_label">ClipSync %1$s (%2$d) · Android</string>
 </resources>

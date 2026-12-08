@@ -81,13 +81,20 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
             return START_NOT_STICKY
         }
 
-        // Sync is a paid feature. Covers every entry point: app, tile, share sheet.
-        if (!Account.isPaid(this)) {
-            stopLocked()
-            return START_NOT_STICKY
+        val paid = Account.isPaid(this)
+        val savedServerUrl = RelayAddress.effective(prefs, paid)
+        val serverUrl = if (savedServerUrl.isEmpty()) "" else runCatching { RelayAddress.normalize(savedServerUrl) }.getOrDefault(savedServerUrl)
+        if (serverUrl.isNotEmpty() && serverUrl != savedServerUrl) prefs.edit().putString("server_url", serverUrl).apply()
+        if (RelayAddress.isOfficial(serverUrl)) {
+            if (!paid) {
+                stopLocked()
+                return START_NOT_STICKY
+            }
+            // Gentle weekly check for the managed relay; offline keeps cached state.
+            Account.refresh(this) { stillPaid ->
+                if (!stillPaid && RelayAddress.isOfficial(currentServerUrl)) stopLocked()
+            }
         }
-        // Daily re-check for long-running background sync; no network call when fresh.
-        Account.refresh(this) { paid -> if (!paid) stopLocked() }
 
         when (intent?.action) {
             ACTION_APP_OPENED -> {
@@ -113,9 +120,6 @@ class ClipSyncService : Service(), ClipboardManager.OnPrimaryClipChangedListener
             return START_NOT_STICKY
         }
 
-        val savedServerUrl = RelayAddress.effective(prefs)
-        val serverUrl = runCatching { RelayAddress.normalize(savedServerUrl) }.getOrDefault(savedServerUrl)
-        if (serverUrl != savedServerUrl) prefs.edit().putString("server_url", serverUrl).apply()
         val secretKey = prefs.getString("secret_key", "") ?: ""
         deviceName = prefs.getString("device_name", "Android Phone") ?: "Android Phone"
         val actionText = intent?.getStringExtra(EXTRA_TEXT)

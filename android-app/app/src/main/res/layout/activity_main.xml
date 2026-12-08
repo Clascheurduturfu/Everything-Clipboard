@@ -401,6 +401,44 @@
 
         </LinearLayout>
 
+        <!-- Website & Other Devices -->
+        <LinearLayout
+            android:id="@+id/websiteCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:background="@drawable/panel_bg"
+            android:orientation="vertical">
+
+            <TextView
+                style="@style/ClipSync.CardTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/other_devices" />
+
+            <TextView
+                style="@style/ClipSync.Hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/other_devices_hint" />
+
+            <Button
+                android:id="@+id/btnOpenWebsite"
+                style="@style/ClipSync.Button.Secondary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/open_website" />
+
+            <Button
+                android:id="@+id/btnDownloadApps"
+                style="@style/ClipSync.Button.Secondary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/download_other_apps" />
+        </LinearLayout>
+
         <Button
             android:id="@+id/btnPrivacy"
             style="@style/ClipSync.Button.Secondary"

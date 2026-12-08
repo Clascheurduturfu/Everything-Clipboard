@@ -43,7 +43,7 @@ object Account {
     private const val KEY_ACCOUNT_REF = "account_ref"
     private const val KEY_PAID = "paid"
     private const val KEY_LAST_CHECK = "last_check"
-    private const val CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
+    private const val CHECK_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000
     private val JSON = "application/json".toMediaType()
 
     private val http = OkHttpClient.Builder()
