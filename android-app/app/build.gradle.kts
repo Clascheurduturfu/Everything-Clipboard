@@ -11,7 +11,7 @@ android {
         applicationId = "com.clipsync"
         minSdk = 26
         targetSdk = 36
-        versionCode = 15
+        versionCode = 16
         versionName = "2.0-rc.1"
         testInstrumentationRunner = "com.clipsync.PrivacyFlowInstrumentation"
         // Account + Google Play Billing backend (the website) and its public web OAuth client.

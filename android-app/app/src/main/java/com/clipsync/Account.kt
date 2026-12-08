@@ -16,6 +16,8 @@ import androidx.credentials.GetCredentialResponse
 import androidx.credentials.exceptions.ClearCredentialException
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import okhttp3.Call
@@ -27,7 +29,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONObject
 import java.io.IOException
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * ClipSync account + paid status. Google sign-in (Credential Manager) is
@@ -51,6 +55,7 @@ object Account {
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
     private val main = Handler(Looper.getMainLooper())
+    private val credentialExecutor = Executors.newSingleThreadExecutor()
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -59,30 +64,76 @@ object Account {
     fun email(context: Context): String? = prefs(context).getString(KEY_EMAIL, null)
     fun accountRef(context: Context): String? = prefs(context).getString(KEY_ACCOUNT_REF, null)
 
-    /** Shows the Google account sheet, then creates the backend session. */
+    /**
+     * Shows Credential Manager's Google account bottom sheet (`GetGoogleIdOption` listing all
+     * accounts on the phone), falling back to `GetSignInWithGoogleOption` when needed, then
+     * exchanges the Google ID token for a ClipSync backend session.
+     */
     fun signIn(activity: Activity, onDone: (error: String?) -> Unit) {
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(GetSignInWithGoogleOption.Builder(BuildConfig.GOOGLE_WEB_CLIENT_ID).build())
+        val option = GetGoogleIdOption.Builder()
+            .setServerClientId(BuildConfig.GOOGLE_WEB_CLIENT_ID)
+            .setFilterByAuthorizedAccounts(false)
+            .setAutoSelectEnabled(false)
             .build()
-        CredentialManager.create(activity).getCredentialAsync(activity, request, CancellationSignal(),
-            ContextCompat.getMainExecutor(activity),
+        requestGoogleCredential(activity, option, allowFallback = true, onDone = onDone)
+    }
+
+    private fun requestGoogleCredential(
+        activity: Activity,
+        option: androidx.credentials.CredentialOption,
+        allowFallback: Boolean,
+        onDone: (error: String?) -> Unit,
+    ) {
+        val replied = AtomicBoolean(false)
+        fun finish(error: String?) {
+            if (replied.compareAndSet(false, true)) {
+                main.post { onDone(error) }
+            }
+        }
+        val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
+        CredentialManager.create(activity).getCredentialAsync(
+            activity,
+            request,
+            CancellationSignal(),
+            credentialExecutor,
             object : CredentialManagerCallback<GetCredentialResponse, GetCredentialException> {
                 override fun onResult(result: GetCredentialResponse) {
                     val credential = result.credential
                     if (credential !is CustomCredential ||
                         credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                        onDone("Unsupported sign-in method")
+                        finish("Unsupported sign-in method")
                         return
                     }
                     val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
-                    exchange(activity.applicationContext, idToken, onDone)
+                    if (replied.compareAndSet(false, true)) {
+                        exchange(activity.applicationContext, idToken, onDone)
+                    }
                 }
 
                 override fun onError(e: GetCredentialException) {
-                    Log.w(TAG, "Google sign-in failed: ${e.type}")
-                    onDone(if (e is GetCredentialCancellationException) null else "Google sign-in failed")
+                    Log.w(TAG, "Google sign-in error (${e.type}): ${e.message}")
+                    if (allowFallback && e is NoCredentialException) {
+                        if (replied.compareAndSet(false, true)) {
+                            main.post {
+                                val fallback = GetSignInWithGoogleOption.Builder(BuildConfig.GOOGLE_WEB_CLIENT_ID).build()
+                                requestGoogleCredential(activity, fallback, allowFallback = false, onDone = onDone)
+                            }
+                        }
+                        return
+                    }
+                    val message = when (e) {
+                        is NoCredentialException ->
+                            "No Google account on this phone. Add one in Android Settings -> Passwords & accounts, then try again."
+                        // Credential Manager reports some OAuth/reauth refusals ("[16] Account reauth failed") as cancellation.
+                        is GetCredentialCancellationException ->
+                            if ((e.message ?: "cancel").lowercase().contains("cancel")) null
+                            else e.message?.takeIf { it.isNotBlank() } ?: "Google sign-in failed (${e.type})"
+                        else -> e.message?.takeIf { it.isNotBlank() } ?: "Google sign-in failed (${e.type})"
+                    }
+                    finish(message)
                 }
-            })
+            },
+        )
     }
 
     private fun exchange(context: Context, idToken: String, onDone: (String?) -> Unit) {
